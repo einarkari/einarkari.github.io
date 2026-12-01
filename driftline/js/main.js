@@ -17,6 +17,7 @@ import { HUD, fmtTime, ordinal } from './hud.js';
 import { Input } from './input.js';
 import { Career, UPGRADES, MAX_LEVEL, upgradedSpec, money } from './career.js';
 import { Account } from './account.js';
+import { Party, PartyError, POINTS, CUP_TRACKS, PARTY_COLORS, MAX_PLAYERS, FINISH_WAIT, normCode } from './party.js';
 
 const $ = id => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
@@ -118,6 +119,7 @@ audio.volume = settings.volume;
 const hud = new HUD();
 const career = new Career();
 const account = new Account();
+const party = new Party();
 input.tilt = settings.tilt;
 let assets = null, factory = null, race = null;
 let state = 'loading';
@@ -129,7 +131,7 @@ const applyCtlSize = () => document.documentElement.style.setProperty('--ctl', S
 applyCtlSize();
 
 // ------------------------------------------------------------------ screens
-const screens = ['loading', 'welcome', 'title', 'garage', 'pause', 'results'];
+const screens = ['loading', 'welcome', 'title', 'garage', 'pause', 'results', 'cup'];
 function show(name) {
   for (const s of screens) $('scr-' + s).hidden = s !== name;
   $('scr-settings').hidden = true;
@@ -228,6 +230,7 @@ function garageCar() {
     factory.setStripes(garage.car.paint, settings.stripes);
   }
   garage.carKey = key;
+  if (party.active) party.updateMe({ car: settings.car, paint: settings.paint, stripes: settings.stripes });
   // UI
   $('carBrand').textContent = spec.brand;
   $('carName').textContent = spec.model;
@@ -376,23 +379,26 @@ function disposeRace() {
   race = null;
 }
 
-function startRace() {
+/** solo race from the garage, or (with a round message from the party host) one race of a party cup */
+function startRace(pr = null) {
   disposeRace();
-  const def = TRACKS[settings.track];
+  const def = TRACKS[pr ? pr.track : settings.track];
+  const laps = pr ? pr.laps : def.laps;
   const track = new Track(def);
   const world = buildWorld(track, assets, { renderer, quality: settings.quality });
   const scene = world.scene;
   const fx = makeFx(scene, world.night, def.theme);
   const shadowsOn = settings.quality !== 'low';
 
-  const pSpec = upgradedSpec(CAR_LIST[settings.car], career.levels(CAR_LIST[settings.car].id));
+  const stock = { engine: 0, turbo: 0, tires: 0, nitro: 0 };
+  const pSpec = upgradedSpec(CAR_LIST[settings.car], pr && !pr.opts.upgrades ? stock : career.levels(CAR_LIST[settings.car].id));
   const player = new Vehicle(pSpec, factory.create(pSpec.id, PAINTS[settings.paint].hex, { physical: true, shadows: shadowsOn, stripes: settings.stripes }), { name: 'YOU', isPlayer: true });
   player.mapColor = '#ff6b1a';
   player.under = '#ff6b1a';
   const ais = [];
   const paints = PAINTS.map(p => p.hex).filter((_, i) => i !== settings.paint);
   const skills = [1.0, 0.99, 0.982, 0.974, 0.966, 0.958, 0.95, 0.94];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < (pr ? 0 : 8); i++) {
     const spec = CAR_LIST[(settings.car + 1 + i) % CAR_LIST.length];
     const vis = factory.create(spec.id, paints[i % paints.length], { physical: settings.quality === 'high' || settings.quality === 'ultra', shadows: shadowsOn, stripes: i % 3 === 0 });
     const car = new Vehicle(spec, vis, { name: NAMES[i] });
@@ -401,30 +407,49 @@ function startRace() {
     car.ai = new RacerAI(car, track, diff().skill(skills[i]), { drifter: i % 3 !== 1, bias: ((i % 3) - 1) * 1.6 });
     ais.push(car);
   }
-  const grid = [...ais.slice(0, 6), player, ...ais.slice(6)];
+  // friends' cars in a party race: drawn where their own browsers say they are
+  const remotes = [];
+  if (pr) {
+    for (const pl of pr.players) {
+      if (pl.id === party.myId) continue;
+      const spec = CAR_LIST[pl.car] || CAR_LIST[0];
+      const vis = factory.create(spec.id, (PAINTS[pl.paint] || PAINTS[0]).hex, { physical: settings.quality === 'high' || settings.quality === 'ultra', shadows: shadowsOn, stripes: !!pl.stripes });
+      const car = new Vehicle(spec, vis, { name: pl.name.toUpperCase() });
+      car.remote = true;
+      car.netId = pl.id;
+      car.mapColor = car.under = PARTY_COLORS[pl.color % PARTY_COLORS.length];
+      remotes.push(car);
+    }
+  }
+  const grid = pr
+    ? pr.grid.map(id => (id === party.myId ? player : remotes.find(c => c.netId === id))).filter(Boolean)
+    : [...ais.slice(0, 6), player, ...ais.slice(6)];
+  if (pr) for (const c of [player, ...remotes]) if (!grid.includes(c)) grid.push(c);
   const lanes = def.width >= 20 ? [-5.5, 0, 5.5] : [-4.5, 0, 4.5];
   grid.forEach((car, k) => {
     const row = Math.floor(k / 3), col = k % 3;
     car.place(track, -8 - row * 10 - col * 1.5, lanes[col]);
     car.lapCount = -1; car.maxLap = 0;
     car.progress = car.s - track.L;
-    car.splits = new Float32Array(Math.ceil(def.laps * track.L / 25) + 40);
+    car.splits = new Float32Array(Math.ceil(laps * track.L / 25) + 40);
     car.splitIdx = -1;
     scene.add(car.root);
   });
 
-  const traffic = new TrafficManager(track, factory, scene, !settings.traffic ? 0 : settings.quality === 'low' ? (def.theme === 'city' ? 10 : 7) : (def.theme === 'city' ? 16 : def.theme === 'coast' ? 9 : 11));
+  const trafficOn = pr ? pr.opts.traffic : settings.traffic;
+  const traffic = new TrafficManager(track, factory, scene, !trafficOn ? 0 : settings.quality === 'low' ? (def.theme === 'city' ? 10 : 7) : (def.theme === 'city' ? 16 : def.theme === 'coast' ? 9 : 11));
   traffic.initialPlace();
   const police = new PoliceManager(track, factory, scene, {
-    enabled: settings.police,
+    enabled: pr ? pr.opts.police : settings.police,
     onSpawn: n => { hud.message(n > 1 ? 'BACKUP INCOMING' : 'POLICE PURSUIT', 'police', 2); audio.heatUp(); },
     onBusted: () => { player.bustedT = 3.2; hud.message('BUSTED', 'police big', 3); audio.busted(); race.shake += 0.4; race.busts++; },
     onEscaped: () => { hud.message('ESCAPED', 'good', 2); audio.escaped(); player.nitro = Math.min(1, player.nitro + 0.35); hud.chip('ESCAPE BONUS', '+35% NITRO', 'nitro'); race.style += 2500; },
   });
 
   race = {
-    track, world, scene, fx, player, ais, cars: grid, traffic, police,
-    theme: def.theme, laps: def.laps, time: 0, phase: 'intro', phaseT: 0,
+    track, world, scene, fx, player, ais, remotes, rivals: [...ais, ...remotes], cars: grid, traffic, police,
+    theme: def.theme, laps, time: 0, phase: pr ? 'waiting' : 'intro', phaseT: 0,
+    party: pr ? { r: pr.r, players: pr.players, lastSend: 0, goWall: 0 } : null,
     standings: grid.slice(), finishOrder: [], style: 0, busts: 0,
     drift: { active: false, pts: 0, mul: 1, time: 0, idle: 0 },
     shake: 0, wrongWay: 0, lastCount: -1, resultsShown: false, slipT: 0, slipOn: false,
@@ -453,11 +478,12 @@ function startRace() {
   audio.init();
   audio.setRaceAudio(true);
   $('introTitle').textContent = def.name;
-  $('introSub').textContent = `${def.laps} LAPS · ${(track.L / 1000).toFixed(1)} KM · ${def.time.toUpperCase()}`;
+  $('introSub').textContent = pr ? 'WAITING FOR EVERYONE TO LOAD…' : `${laps} LAPS · ${(track.L / 1000).toFixed(1)} KM · ${def.time.toUpperCase()}`;
   $('intro').className = 'intro on';
   if (world.setLights) world.setLights(0);
   acc = 0;
   warmUp();
+  if (pr) party.loaded(pr.r);
 }
 
 /** compile every shader and fill the reflection map before the intro, so the fly-around doesn't stutter */
@@ -491,6 +517,7 @@ function resolveCollisions(cars, onHit) {
     for (let j = i + 1; j < cars.length; j++) {
       const b = cars[j];
       if (b.hidden) continue;
+      if (a.remote && b.remote) continue;
       const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z;
       if (dx * dx + dz * dz > 30) continue;
       if (a.ghost > 0 || b.ghost > 0) continue;
@@ -503,16 +530,16 @@ function resolveCollisions(cars, onHit) {
         if (d >= 2 * RAD || d < 1e-4) continue;
         nx /= d; nz /= d;
         const pen = 2 * RAD - d, ma = a.mass, mb = b.mass, tot = ma + mb;
-        a.pos.x += nx * pen * mb / tot; a.pos.z += nz * pen * mb / tot;
-        b.pos.x -= nx * pen * ma / tot; b.pos.z -= nz * pen * ma / tot;
+        // a friend's car is moved by their own browser; here only the other car reacts
+        const wa = a.remote ? 0 : b.remote ? 1 : mb / tot, wb = b.remote ? 0 : a.remote ? 1 : ma / tot;
+        a.pos.x += nx * pen * wa; a.pos.z += nz * pen * wa;
+        b.pos.x -= nx * pen * wb; b.pos.z -= nz * pen * wb;
         const rv = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
         if (rv < 0) {
           const jImp = -1.25 * rv / (1 / ma + 1 / mb);
-          a.vx += nx * jImp / ma; a.vz += nz * jImp / ma;
-          b.vx -= nx * jImp / mb; b.vz -= nz * jImp / mb;
           const ka = a.kind === 'traffic' ? 0.5 : 0.18, kb = b.kind === 'traffic' ? 0.5 : 0.18;
-          a.yawRate += oa * (ac * nx - as * nz) * jImp / ma * ka;
-          b.yawRate -= ob * (bc * nx - bs * nz) * jImp / mb * kb;
+          if (!a.remote) { a.vx += nx * jImp / ma; a.vz += nz * jImp / ma; a.yawRate += oa * (ac * nx - as * nz) * jImp / ma * ka; }
+          if (!b.remote) { b.vx -= nx * jImp / mb; b.vz -= nz * jImp / mb; b.yawRate -= ob * (bc * nx - bs * nz) * jImp / mb * kb; }
           hit = Math.max(hit, jImp);
         }
       }
@@ -545,11 +572,12 @@ function onHit(a, b, j) {
 }
 
 const aiCtx = { cars: null, running: false, raceTime: 0, rubber: null };
+const NEUTRAL = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false };
 
 function physicsStep(h) {
   const R = race, p = R.player, T = R.track;
   const running = R.phase === 'running' || R.phase === 'finished';
-  const inp = input.read();
+  const inp = state === 'paused' ? NEUTRAL : input.read(); // party races keep going behind the pause menu
   if (running && !p.finished) {
     if (p.autopilot) p.autopilot.update(h, aiCtx); else Object.assign(p.ctrl, inp);
     if (p.bustedT > 0) { p.ctrl.throttle = 0; p.ctrl.nitro = false; }
@@ -572,15 +600,15 @@ function physicsStep(h) {
   }
   R.traffic.update(h, aiCtx);
   R.police.update(h, p, aiCtx);
-  for (const c of R.cars) c.frozen = !running || (c === p && p.bustedT > 0);
+  for (const c of R.cars) if (!c.remote) c.frozen = !running || (c === p && p.bustedT > 0);
   if (p.bustedT > 0) p.bustedT -= h;
-  for (const c of R.allCars) if (!c.hidden) c.step(h, T);
+  for (const c of R.allCars) if (!c.hidden && !c.remote) c.step(h, T);
   resolveCollisions(R.allCars, onHit);
   p.updateGear(h);
 
   // laps + splits
   for (const c of R.cars) {
-    if (c.crossedLine === 1) {
+    if (c.crossedLine === 1 && !c.remote) {
       if (c.lapCount === 0 && c.maxLap === 0) c.lapStart = R.time;
       if (c.lapCount > c.maxLap) {
         c.maxLap = c.lapCount;
@@ -614,7 +642,7 @@ function playerEvents(h) {
   const R = race, p = R.player, T = R.track, D = R.drift;
   // slipstream: tuck in behind a rival to gain speed and nitro
   let draft = false;
-  if (p.speed > 26) for (const c of R.ais) {
+  if (p.speed > 26) for (const c of R.rivals) {
     const ds = T.deltaS(p.s, c.s);
     if (ds > 3.5 && ds < 24 && Math.abs(c.d - p.d) < 2.1) { draft = true; break; }
   }
@@ -688,6 +716,7 @@ function onPlayerFinish() {
   hud.message(place === 1 ? 'YOU WIN' : `FINISHED ${ordinal(place)}`, place <= 3 ? 'good big' : 'big', 3.5);
   audio.finish();
   p.ai = new RacerAI(p, R.track, 0.94, { drifter: false, bias: 0 });
+  if (R.party) party.finished(R.party.r, (performance.now() - R.party.goWall) / 1000);
   if (R.drift.active) { R.style += Math.round(R.drift.pts * R.drift.mul); R.drift.active = false; }
 }
 
@@ -715,7 +744,7 @@ function chasePose(p, mode) {
 function updateCamera(dt) {
   const R = race, p = R.player;
   if (window.__camOverride) { const o = window.__camOverride; camera.position.set(...o.pos); camera.lookAt(...o.look); camera.fov = o.fov || 55; camera.updateProjectionMatrix(); return; }
-  if (R.phase === 'intro') {
+  if (R.phase === 'intro' || R.phase === 'waiting') {
     // sweep around the car, then settle exactly on the chase camera so the hand-over has no jump
     const t = clamp(R.introT / INTRO_LEN, 0, 1);
     const e = 0.5 - 0.5 * Math.cos(Math.PI * t); // gentle ease in-out: starts moving right away, glides to a stop
@@ -860,7 +889,7 @@ function updateFx(dt) {
 function updateAudio() {
   const R = race, p = R.player;
   let opp = null, od = 1e9;
-  for (const c of R.ais) {
+  for (const c of R.rivals) {
     const d = Math.hypot(c.pos.x - p.pos.x, c.pos.z - p.pos.z);
     if (d < od) { od = d; opp = c; }
   }
@@ -888,6 +917,7 @@ function updateAudio() {
 function raceFrame(dt) {
   const R = race;
   R.phaseT += dt;
+  if (R.phase === 'waiting') R.introT = 0; // party: everyone starts together once all have loaded
   if (R.phase === 'intro') R.introT = (R.introT || 0) + Math.min(dt, 1 / 30);
   if (R.phase === 'intro' && R.introT > INTRO_LEN) {
     R.phase = 'countdown'; R.phaseT = 0; R.lastCount = -1;
@@ -903,6 +933,7 @@ function raceFrame(dt) {
     if (n !== R.lastCount && n > 0) { R.lastCount = n; hud.countdown(String(n)); audio.countdown(); if (R.world.setLights) R.world.setLights(n === 3 ? 2 : n === 2 ? 4 : 5); }
     if (R.phaseT >= 3) {
       R.phase = 'running'; R.phaseT = 0;
+      if (R.party) R.party.goWall = performance.now();
       hud.countdown('GO!'); audio.go();
       if (R.world.setLights) R.world.setLights(0, true);
       // launch boost for a well-timed throttle
@@ -916,7 +947,9 @@ function raceFrame(dt) {
   let steps = 0;
   while (acc >= STEP && steps < 12) { physicsStep(STEP); acc -= STEP; steps++; }
   const alpha = acc / STEP;
+  if (R.party) updateRemotes(R, dt);
   for (const c of R.allCars) if (!c.hidden) c.render(alpha, dt);
+  if (R.party) netSend(R);
 
   R.traffic.recycle(R.player, R.cars);
   // standings
@@ -929,15 +962,20 @@ function raceFrame(dt) {
   if (R.phase === 'finished') {
     R.finishT += dt;
     const allDone = R.cars.every(c => c.finished);
-    if (!R.resultsShown && (R.finishT > 4.5)) showResults();
-    if (R.resultsShown && allDone) refreshResults();
+    if (R.party) {
+      if (!R.resultsShown && R.finishT > 4.5) showCupScreen();
+      if (R.resultsShown && !cupView.final) { R.cupRefresh = (R.cupRefresh || 0) - dt; if (R.cupRefresh <= 0) { R.cupRefresh = 0.25; renderCupScreen(); } }
+    } else {
+      if (!R.resultsShown && (R.finishT > 4.5)) showResults();
+      if (R.resultsShown && allDone) refreshResults();
+    }
   }
 
   updateCamera(dt);
   R.world.update(dt, performance.now() / 1000, camera, R.player);
   updateFx(dt);
   updateAudio();
-  if (R.phase !== 'intro' && state === 'race') { hud.update(R, dt, performance.now() / 1000); hud.updateTags(R, camera); hud.slipstream(R.slipOn); }
+  if (R.phase !== 'intro' && R.phase !== 'waiting' && state === 'race') { hud.update(R, dt, performance.now() / 1000); hud.updateTags(R, camera); hud.slipstream(R.slipOn); }
   hud.driftScore(R.drift.active && R.drift.pts > 30, R.drift.pts, R.drift.mul);
   const p = R.player;
   if (isTouch) touchNitro(p.nitro);
@@ -1121,7 +1159,7 @@ function loop(now) {
     adaptResolution(dt); // before drawing: resizing the canvas clears it
     raceFrame(dt);
   } else if (state === 'paused') {
-    // keep the frozen frame
+    if (race && race.party) raceFrame(dt); // friends are still racing: the car rolls on with no input
   } else if (state === 'garage' || state === 'title' || state === 'welcome' || state === 'settings') {
     renderGarage(dt);
   }
@@ -1158,6 +1196,10 @@ function pause() {
   if (state !== 'race') return;
   setState('paused');
   audio.setRaceAudio(false);
+  const inParty = !!(race && race.party);
+  $('btnRestart').hidden = inParty;
+  $('btnQuit').textContent = inParty ? 'Leave party' : 'Quit to garage';
+  $('pauseNote').hidden = !inParty;
   show('pause');
   hud.show(false);
   $('touch').hidden = true;
@@ -1217,8 +1259,10 @@ function setFlag(k, on = true) {
 /** title "Play" and the welcome choices end up here: tutorial first time, then the garage */
 function enterGame() {
   $('scr-welcome').hidden = true;
-  if (!flag(TUT_KEY)) openTutorial(() => toGarage());
-  else toGarage();
+  // an invite link (?party=CODE) opens the party screen with the code filled in
+  const go = () => { toGarage(); if (pendingCode) openParty(); };
+  if (!flag(TUT_KEY)) openTutorial(go);
+  else go();
 }
 
 // ---- accounts
@@ -1425,6 +1469,431 @@ function updateCoach(dt) {
   }
 }
 
+// ------------------------------------------------------------------ party: race friends online
+const NAME_KEY = 'driftline.partyName';
+const CUP_BONUS = 10000;
+let pendingCode = normCode(new URLSearchParams(location.search).get('party'));
+const cupView = { standings: null, end: null, clockEnd: 0, nextAt: 0, final: false };
+
+// ---- friends' cars
+const NET_HZ = 20;
+const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
+function netSend(R) {
+  const now = performance.now();
+  if (now - R.party.lastSend < 1000 / NET_HZ) return;
+  R.party.lastSend = now;
+  const p = R.player;
+  const f = (p.boosting ? 1 : 0) | (p.drifting ? 2 : 0) | (p.ctrl.brake > 0.1 ? 4 : 0) | (p.finished ? 8 : 0);
+  party.sendState([r2(p.pos.x), r2(p.pos.z), r3(p.heading), r2(p.vx), r2(p.vz), r3(p.yawRate), r2(p.steer),
+    Math.round(p.progress * 10) / 10, p.lapCount, f, r2(p.fwd), r3(p.slipSigned), r2(p.latAcc), r2(p.longAcc), p.finished ? r2(p.finishTime) : 0, R.party.r]);
+}
+/** a position update from a friend: jump the simulated car there and fade out the visible jump */
+function applyNet(id, m) {
+  const R = race;
+  if (!R || !R.party || !m.a || m.a[15] !== R.party.r) return;
+  const c = R.remotes.find(q => q.netId === id);
+  if (!c) return;
+  const a = m.a;
+  const shownX = c.pos.x, shownZ = c.pos.z, shownH = c.heading;
+  c.nx = a[0]; c.nz = a[1]; c.nh = a[2];
+  c.vx = a[3]; c.vz = a[4]; c.yawRate = a[5]; c.steer = a[6];
+  c.progress = a[7]; c.lapCount = a[8];
+  c.boosting = !!(a[9] & 1); c.drifting = !!(a[9] & 2); c.ctrl.brake = a[9] & 4 ? 1 : 0;
+  c.ctrl.throttle = c.ctrl.brake ? 0 : 1;
+  c.fwd = a[10]; c.slipSigned = a[11]; c.slip = Math.abs(a[11]); c.latAcc = a[12]; c.longAcc = a[13];
+  if ((a[9] & 8) && !c.finished) {
+    c.finished = true; c.finishTime = a[14];
+    if (!R.finishOrder.includes(c)) R.finishOrder.push(c);
+  }
+  if (c.netInit) {
+    c.errX = shownX - c.nx; c.errZ = shownZ - c.nz; c.errH = wrapA(shownH - c.nh);
+    if (c.errX * c.errX + c.errZ * c.errZ > 400) c.errX = c.errZ = c.errH = 0; // a reset: just jump
+  } else { c.errX = c.errZ = c.errH = 0; c.netInit = true; }
+  c.netT = performance.now();
+}
+function updateRemotes(R, dt) {
+  const T = R.track, now = performance.now();
+  for (const c of R.remotes) {
+    if (!c.netInit || c.hidden) continue;
+    // keep the car moving between updates (up to half a second if updates stop)
+    if (now - c.netT < 500) {
+      c.nx += c.vx * dt; c.nz += c.vz * dt; c.nh += c.yawRate * dt;
+      if (!c.finished) c.progress += Math.max(0, c.fwd) * dt;
+    }
+    const k = Math.exp(-dt * 7);
+    c.errX *= k; c.errZ *= k; c.errH *= k;
+    const x = c.nx + c.errX, z = c.nz + c.errZ, h = c.nh + c.errH;
+    const n = T.nearest(x, z, c.si, c._n);
+    c.si = n.i; c.s = n.s; c.d = n.d; c.grade = n.grade;
+    c.trackTx = n.tx; c.trackTz = n.tz; c.trackRx = n.rx; c.trackRz = n.rz;
+    c.prev.set(x, n.y, z); c.pos.set(x, n.y, z);
+    c.prevHeading = c.heading = h;
+    c.prevY = c.y = n.y;
+    c.speed = Math.hypot(c.vx, c.vz);
+    c.frozen = c.speed < 0.3;
+    c.rpm = clamp(c.speed / c.spec.top, 0.15, 1);
+  }
+}
+function dropRemote(id) {
+  const R = race;
+  if (!R || !R.party) return;
+  const c = R.remotes.find(q => q.netId === id);
+  if (!c) return;
+  c.hidden = true;
+  c.root.visible = false;
+  for (const k of ['remotes', 'rivals', 'cars', 'standings', 'allCars', 'finishOrder']) R[k] = R[k].filter(q => q !== c);
+  hud.setupRace(R);
+}
+
+// ---- toast
+let toastT = 0;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), 3200);
+}
+
+// ---- lobby
+function myProfile() {
+  const name = ($('pName').value || '').trim() || lsGet(NAME_KEY) || (account.user ? account.displayName() : '') || 'Player';
+  return { name, car: settings.car, paint: settings.paint, stripes: settings.stripes };
+}
+function openParty(msg = '') {
+  $('scr-party').hidden = false;
+  if (!$('pName').value) $('pName').value = lsGet(NAME_KEY) || (account.user ? account.displayName() : '');
+  if (pendingCode && !party.active) $('pCode').value = pendingCode;
+  partyMsg(msg);
+  renderParty();
+}
+function partyMsg(t) { $('pErr').textContent = t; }
+function partyBusy(on, which) {
+  for (const id of ['pCreate', 'pJoin', 'pName', 'pCode']) $(id).disabled = on;
+  $('pCreate').textContent = on && which === 'create' ? 'Creating…' : 'Create party';
+  $('pJoin').textContent = on && which === 'join' ? 'Joining…' : 'Join';
+}
+function checkName() {
+  const n = $('pName').value.trim();
+  if (!n) { partyMsg('Type the name your friends will see.'); $('pName').focus(); return false; }
+  lsSet(NAME_KEY, n);
+  return true;
+}
+async function createParty() {
+  if (!checkName()) return;
+  partyMsg(''); partyBusy(true, 'create');
+  try { await party.create(myProfile()); } catch (e) { partyMsg(e instanceof PartyError ? e.message : 'Could not create a party. Try again.'); }
+  partyBusy(false);
+  renderParty();
+}
+async function joinParty() {
+  if (!checkName()) return;
+  const code = normCode($('pCode').value);
+  if (code.length !== 5) { partyMsg('Enter the 5-letter party code your friend gave you.'); $('pCode').focus(); return; }
+  partyMsg(''); partyBusy(true, 'join');
+  try {
+    await party.join(code, myProfile());
+    pendingCode = '';
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+  } catch (e) { partyMsg(e instanceof PartyError ? e.message : 'Could not join that party. Try again.'); }
+  partyBusy(false);
+  renderParty();
+}
+function leaveParty() {
+  party.leave();
+  cupView.standings = null; cupView.end = null; cupView.final = false;
+  renderParty();
+}
+function trackName(i) { return TRACKS[i].name; }
+function renderParty() {
+  const on = party.active;
+  $('pStartView').hidden = on;
+  $('pLobby').hidden = !on;
+  updatePartyButton();
+  if (!on) return;
+  $('pCodeBig').textContent = party.code;
+  const ul = $('pPlayers');
+  ul.innerHTML = '';
+  for (const pl of party.players) {
+    const li = document.createElement('li');
+    const spec = CAR_LIST[pl.car] || CAR_LIST[0];
+    li.innerHTML = '<i></i><div><b></b><span></span></div><em></em>';
+    li.querySelector('i').style.background = PARTY_COLORS[pl.color % PARTY_COLORS.length];
+    li.querySelector('b').textContent = pl.name;
+    li.querySelector('span').textContent = spec.name;
+    li.querySelector('em').textContent = [pl.host ? 'Host' : '', pl.id === party.myId ? 'You' : ''].filter(Boolean).join(' · ');
+    if (pl.id === party.myId) li.className = 'me';
+    ul.appendChild(li);
+  }
+  if (party.players.length < MAX_PLAYERS) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = party.players.length < 2 ? 'Waiting for a friend to join…' : `Room for ${MAX_PLAYERS - party.players.length} more`;
+    ul.appendChild(li);
+  }
+  $('pCount').textContent = `${party.players.length} / ${MAX_PLAYERS}`;
+  $('pCup').textContent = CUP_TRACKS.map(trackName).join('  →  ');
+  const host = party.isHost && !party.inCup;
+  document.querySelectorAll('[data-plaps]').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.plaps === party.opts.laps)); b.disabled = !host; });
+  document.querySelectorAll('[data-popt]').forEach(b => { b.setAttribute('aria-pressed', String(!!party.opts[b.dataset.popt])); b.disabled = !host; });
+  const enough = party.players.length >= 2;
+  $('pGo').hidden = !party.isHost;
+  $('pGo').disabled = !enough || party.inCup;
+  $('pGo').textContent = party.inCup ? 'Cup running' : enough ? 'Start cup' : 'Waiting for friends';
+  const hostP = party.players.find(p => p.host);
+  $('pWait').hidden = party.isHost;
+  $('pWait').textContent = party.inCup ? 'The cup is running. You will join the next race.' : `Waiting for ${hostP ? hostP.name : 'the host'} to start the cup…`;
+}
+function updatePartyButton() {
+  const b = $('btnParty');
+  b.classList.toggle('on', party.active);
+  b.querySelector('span').textContent = party.active ? `Party ${party.code}` : 'Race friends';
+  $('btnRace').hidden = party.active;
+}
+async function shareInvite() {
+  const link = party.inviteLink();
+  const text = `Race me in Driftline! Party code ${party.code}`;
+  try {
+    if (isTouch && navigator.share) { await navigator.share({ title: 'Driftline party', text, url: link }); return; }
+    await navigator.clipboard.writeText(link);
+    toast('Invite link copied');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    toast(`Share this code: ${party.code}`);
+  }
+}
+
+// ---- between races and the trophy
+function ensureCupScreen() {
+  const R = race;
+  if (R && R.party && !R.resultsShown) showCupScreen();
+}
+function showCupScreen() {
+  const R = race;
+  R.resultsShown = true;
+  showHint('');
+  hud.show(false);
+  $('touch').hidden = true;
+  $('scr-pause').hidden = true;
+  if (!R.partyPaid) { R.partyPaid = true; R.partyCash = payParty(R); }
+  renderCupScreen();
+  show('cup');
+  setState('results');
+}
+function payParty(R) {
+  const end = cupView.end && cupView.end.r === R.party.r ? cupView.end : null;
+  const place = (end ? end.order.findIndex(o => o.id === party.myId) + 1 : R.standings.indexOf(R.player) + 1) || R.cars.length;
+  const pay = career.payout({ place, style: R.style, busts: R.busts, difficulty: 'normal' });
+  career.earn(pay.total);
+  return pay.total;
+}
+function fmtGap(t) { return t === null || t === undefined ? 'DNF' : fmtTime(t); }
+function cupRows(tbody, rows) {
+  tbody.innerHTML = '';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    if (r.me) tr.className = 'me';
+    tr.innerHTML = r.cells.map((_, i) => `<td class="${r.cls[i] || ''}"></td>`).join('');
+    r.cells.forEach((v, i) => { tr.children[i].textContent = v; });
+    if (r.color) { const dot = document.createElement('i'); dot.style.background = r.color; tr.children[1].prepend(dot); }
+    tbody.appendChild(tr);
+  }
+}
+function partyColor(id) {
+  const pl = (race && race.party && race.party.players.find(p => p.id === id)) || party.player(id);
+  return pl ? PARTY_COLORS[pl.color % PARTY_COLORS.length] : '#888';
+}
+function renderCupScreen() {
+  const R = race;
+  if (!R || !R.party) return;
+  const r = R.party.r, end = cupView.end && cupView.end.r === r ? cupView.end : null;
+  $('cupTitle').textContent = `Race ${r + 1} of ${CUP_TRACKS.length}`;
+  $('cupSub').textContent = `${R.track.def.name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}`;
+  $('cupDots').innerHTML = CUP_TRACKS.map((_, i) => `<i class="${i < r ? 'done' : i === r ? 'now' : ''}"></i>`).join('');
+  // this race
+  let rows;
+  if (end) {
+    rows = end.order.map((o, i) => ({ me: o.id === party.myId, color: partyColor(o.id), cells: [String(i + 1), o.name, fmtGap(o.time), '+' + o.pts], cls: ['p', 'n', 't', 'pts'] }));
+  } else {
+    rows = R.standings.map((c, i) => {
+      const id = c === R.player ? party.myId : c.netId;
+      const pl = R.party.players.find(p => p.id === id);
+      const status = c.finished ? fmtTime(c.finishTime) : `Lap ${Math.min(R.laps, Math.max(1, c.lapCount + 1))}/${R.laps}`;
+      return { me: c === R.player, color: partyColor(id), cells: [String(i + 1), pl ? pl.name : c.name, status, '+' + (POINTS[i] ?? 0)], cls: ['p', 'n', 't', 'pts dim'] };
+    });
+  }
+  cupRows($('cupRace'), rows);
+  // the cup table
+  const st = end ? end.standings : cupView.standings;
+  $('cupTableWrap').hidden = !st;
+  if (st) {
+    cupRows($('cupTable'), st.map((s, i) => ({
+      me: s.id === party.myId, color: partyColor(s.id),
+      cells: [String(i + 1), s.name, ...CUP_TRACKS.map((_, k) => s.places[k] ? ordinal(s.places[k]).toLowerCase() : '–'), String(s.pts)],
+      cls: ['p', 'n', 'c', 'c', 'c', 'pts'],
+    })));
+  }
+  // cash, trophy, status and buttons
+  $('cupCash').textContent = '+' + money((R.partyCash || 0) + (cupView.final && cupView.won ? CUP_BONUS : 0));
+  $('cupBank').textContent = money(career.cash);
+  const final = !!(end && end.last);
+  $('cupTrophy').hidden = !final;
+  if (final) {
+    const w = end.standings[0];
+    const me = w.id === party.myId;
+    $('cupWinner').textContent = me ? 'You won the cup!' : `${w.name} wins the cup`;
+    $('cupWinSub').textContent = me ? `Trophy added to your cabinet · +${money(CUP_BONUS)} bonus` : `${w.pts} points · ${w.wins} race win${w.wins === 1 ? '' : 's'}`;
+    $('cupTrophy').classList.toggle('mine', me);
+  }
+  let status = '';
+  if (!end) {
+    const waiting = R.cars.filter(c => !c.finished).length;
+    const left = cupView.clockEnd ? Math.max(0, Math.ceil((cupView.clockEnd - performance.now()) / 1000)) : 0;
+    status = waiting ? `Waiting for ${waiting} driver${waiting > 1 ? 's' : ''} to finish${left ? ` · race ends in ${left}s` : ''}` : 'Adding up the points…';
+  } else if (!final) {
+    const left = Math.max(0, Math.ceil((cupView.nextAt - performance.now()) / 1000));
+    status = `Next: ${trackName(end.next)} in ${left}s`;
+  } else status = 'The cup is over. Go back to the lobby for a rematch.';
+  $('cupStatus').textContent = status;
+  $('btnCupNext').hidden = !(end && !final && party.isHost);
+  $('btnCupLobby').hidden = !final;
+}
+function onRoundEnd(m) {
+  const R = race;
+  cupView.end = m;
+  cupView.standings = m.standings;
+  cupView.nextAt = performance.now() + m.nextIn * 1000;
+  cupView.clockEnd = 0;
+  if (m.last) {
+    cupView.final = true;
+    const w = m.standings[0];
+    cupView.won = !!w && w.id === party.myId;
+    if (cupView.won) {
+      career.addTrophy({ date: new Date().toISOString(), rivals: m.standings.slice(1).map(s => s.name), pts: w.pts, car: CAR_LIST[settings.car].name, laps: R ? R.laps : 0 });
+      career.earn(CUP_BONUS);
+      updateTrophyCount();
+      audio.finish();
+    }
+  }
+  if (!R || !R.party || R.party.r !== m.r) return;
+  // time's up for anyone still driving: the car carries on by itself behind the results
+  if (!R.player.finished) {
+    R.player.finished = true;
+    R.player.finishTime = 1e9; // sorts after everyone who made it
+    R.player.ai = new RacerAI(R.player, R.track, 0.94, { drifter: false, bias: 0 });
+    R.phase = 'finished';
+    R.finishT = 0;
+    hud.message('TIME UP', 'big', 2);
+    ensureCupScreen();
+  }
+  if (R.resultsShown) renderCupScreen(); // otherwise it opens a few seconds after this driver's finish
+}
+// countdown text on the results screen
+setInterval(() => { if (state === 'results' && race && race.party && cupView.end) renderCupScreen(); }, 500);
+
+function bindParty() {
+  party.on('lobby', () => { renderParty(); });
+  party.on('joined', p => { if (p && p.id !== party.myId) toast(`${p.name} joined the party`); });
+  party.on('round', m => {
+    cupView.end = null;
+    cupView.clockEnd = 0;
+    if (m.r === 0) { cupView.standings = null; cupView.final = false; cupView.won = false; }
+    for (const id of ['scr-party', 'scr-settings', 'scr-upgrades', 'scr-account', 'scr-trophies']) $(id).hidden = true;
+    $('scr-tutorial').hidden = true;
+    audio.init();
+    if (isTouch) phoneSetup();
+    startRace(m);
+  });
+  party.on('go', m => {
+    const R = race;
+    if (!R || !R.party || R.party.r !== m.r || R.phase !== 'waiting') return;
+    R.phase = 'intro';
+    R.phaseT = 0;
+    $('introSub').textContent = `RACE ${m.r + 1} OF ${CUP_TRACKS.length} · ${R.laps} LAP${R.laps > 1 ? 'S' : ''} · ${R.track.def.time.toUpperCase()}`;
+  });
+  party.on('state', (id, m) => applyNet(id, m));
+  party.on('clock', m => {
+    cupView.clockEnd = performance.now() + m.left * 1000;
+    const R = race;
+    if (R && R.party && !R.player.finished && m.by !== party.myId) {
+      const pl = party.player(m.by) || (R.party.players.find(p => p.id === m.by));
+      hud.message(`${pl ? pl.name.toUpperCase() : 'A FRIEND'} FINISHED`, 'big', 2.5);
+      hud.chip('FINISH IN', `${m.left}s`, 'bad');
+    }
+  });
+  party.on('roundEnd', m => onRoundEnd(m));
+  party.on('left', (id, name) => { dropRemote(id); if (name) toast(`${name} left the party`); renderParty(); });
+  party.on('cancel', why => {
+    if (race && race.party) toGarage();
+    openParty(why);
+  });
+  party.on('closed', why => {
+    cupView.standings = null; cupView.end = null; cupView.final = false;
+    if (race && race.party) toGarage();
+    openParty(why);
+  });
+
+  const click = (id, fn) => $(id).addEventListener('click', e => { audio.init(); audio.click(); fn(e); });
+  click('btnParty', () => openParty());
+  click('pCreate', () => createParty());
+  click('pJoin', () => joinParty());
+  click('pClose', () => { $('scr-party').hidden = true; });
+  click('pClose2', () => { $('scr-party').hidden = true; });
+  click('pLeave', () => leaveParty());
+  click('pInvite', () => shareInvite());
+  click('pGo', () => { if (!party.startCup()) partyMsg('You need at least one friend in the party.'); });
+  $('pCode').addEventListener('input', e => { const v = normCode(e.target.value); if (v !== e.target.value) e.target.value = v; });
+  $('pCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinParty(); });
+  $('pName').addEventListener('change', () => { const n = $('pName').value.trim(); if (n) { lsSet(NAME_KEY, n); party.updateMe({ name: n }); } });
+  document.querySelectorAll('[data-plaps]').forEach(b => b.addEventListener('click', () => { audio.click(); party.setOpts({ laps: +b.dataset.plaps }); }));
+  document.querySelectorAll('[data-popt]').forEach(b => b.addEventListener('click', () => { audio.click(); party.setOpts({ [b.dataset.popt]: !party.opts[b.dataset.popt] }); }));
+  click('btnCupNext', () => party.nextRound());
+  click('btnCupLobby', () => { toGarage(); openParty(); });
+  click('btnCupLeave', () => { leaveParty(); toGarage(); });
+  click('btnTrophies', () => openTrophies());
+  $('cupTrophy').querySelector('.tw').innerHTML = trophySvg();
+  $('btnTrophies').insertAdjacentHTML('afterbegin', trophySvg());
+  click('btnCloseTrophies', () => { $('scr-trophies').hidden = true; });
+}
+
+// ---- trophy cabinet
+let trophyN = 0;
+function trophySvg() {
+  const id = 'tg' + (trophyN++);
+  const star = [];
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 5.2 : 12; star.push(`${(60 + Math.cos(a) * r).toFixed(1)},${(44 + Math.sin(a) * r).toFixed(1)}`); }
+  return `<svg class="trophy" viewBox="0 0 120 140" aria-hidden="true"><defs>
+<linearGradient id="${id}a" x1="0" x2="1"><stop offset="0" stop-color="#8a5a00"/><stop offset=".3" stop-color="#ffe680"/><stop offset=".52" stop-color="#ffc629"/><stop offset="1" stop-color="#9c6400"/></linearGradient>
+<linearGradient id="${id}b" x1="0" x2="1"><stop offset="0" stop-color="#6d4700"/><stop offset=".4" stop-color="#e6ac1e"/><stop offset="1" stop-color="#7a4f00"/></linearGradient></defs>
+<path d="M30 24H15c0 22 8 35 23 37M90 24h15c0 22-8 35-23 37" fill="none" stroke="url(#${id}a)" stroke-width="7" stroke-linecap="round"/>
+<path d="M27 16h66v24c0 26-15 42-33 44-18-2-33-18-33-44z" fill="url(#${id}a)"/>
+<rect x="22" y="10" width="76" height="9" rx="3" fill="url(#${id}b)"/>
+<path d="M54 83h12l-2 17h-8z" fill="url(#${id}b)"/>
+<rect x="48" y="98" width="24" height="7" rx="2" fill="url(#${id}a)"/>
+<path d="M38 105h44l5 18H33z" fill="url(#${id}b)"/>
+<rect x="27" y="122" width="66" height="11" rx="2.5" fill="#1d2230"/>
+<rect x="47" y="110" width="26" height="8" rx="1.5" fill="#fff2c2" opacity=".85"/>
+<polygon points="${star.join(' ')}" fill="#fff8de" opacity=".92"/>
+<path d="M36 22c-2 20 2 38 14 52" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/></svg>`;
+}
+function updateTrophyCount() { $('trophyN').textContent = String(career.trophies.length); }
+function openTrophies() {
+  const list = $('trophyList');
+  list.innerHTML = '';
+  const t = career.trophies;
+  $('trophyEmpty').hidden = t.length > 0;
+  for (const tr of t) {
+    const li = document.createElement('li');
+    li.innerHTML = trophySvg() + '<div><b>Driftline Cup</b><span></span><em></em></div><strong></strong>';
+    const d = new Date(tr.date);
+    li.querySelector('span').textContent = isNaN(d) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    li.querySelector('em').textContent = tr.rivals && tr.rivals.length ? 'Beat ' + tr.rivals.join(', ') : '';
+    li.querySelector('strong').textContent = `${tr.pts} pts`;
+    list.appendChild(li);
+  }
+  $('scr-trophies').hidden = false;
+}
+
 // ------------------------------------------------------------------ UI wiring
 function bindUI() {
   const click = (id, fn) => $(id).addEventListener('click', e => { audio.init(); audio.click(); fn(e); });
@@ -1434,7 +1903,7 @@ function bindUI() {
   click('btnRace', () => { saveSettings(); if (isTouch) phoneSetup(); startRace(); });
   click('btnResume', () => resume());
   click('btnRestart', () => { audio.setRaceAudio(false); startRace(); });
-  click('btnQuit', () => toGarage());
+  click('btnQuit', () => { if (race && race.party) leaveParty(); toGarage(); });
   click('btnAgain', () => startRace());
   click('btnResGarage', () => toGarage());
   click('btnPause', () => pause());
@@ -1512,7 +1981,8 @@ function bindUI() {
 
   // keyboard shortcut on menus
   window.addEventListener('keydown', e => {
-    if (e.target && e.target.tagName === 'INPUT') return; // typing in the sign-in form
+    if (e.target && e.target.tagName === 'INPUT') return; // typing in the sign-in or party form
+    if (!$('scr-party').hidden || !$('scr-trophies').hidden) { if (e.code === 'Escape') { $('scr-party').hidden = true; $('scr-trophies').hidden = true; } return; }
     if (!$('scr-tutorial').hidden) { if (e.code === 'Enter' || e.code === 'ArrowRight') $('tNext').click(); else if (e.code === 'ArrowLeft') $('tBack').click(); else if (e.code === 'Escape') $('tSkip').click(); return; }
     if (state === 'title' && (e.code === 'Enter' || e.code === 'Space')) { audio.init(); enterGame(); }
     else if (state === 'garage' && !$('scr-upgrades').hidden && e.code === 'Escape') $('btnCloseUpgrades').click();
@@ -1520,7 +1990,7 @@ function bindUI() {
       if (e.code === 'ArrowLeft') $('btnPrev').click();
       else if (e.code === 'ArrowRight') $('btnNext').click();
       else if (e.code === 'Enter') $('btnRace').click();
-    } else if (state === 'results' && e.code === 'Enter') $('btnAgain').click();
+    } else if (state === 'results' && e.code === 'Enter' && !(race && race.party)) $('btnAgain').click();
   });
   document.addEventListener('gesturestart', e => e.preventDefault());
 }
@@ -1590,6 +2060,8 @@ async function boot() {
   bindUI();
   bindAccountUI();
   bindTutorialUI();
+  bindParty();
+  updateTrophyCount();
   await accountReady;
   updateAccountUI();
   if (account.user) await adoptCloud();
@@ -1605,7 +2077,7 @@ async function boot() {
   // test hooks (used by the automated playtest)
   window.__cam = () => camera.position.toArray();
   window.__driftline = {
-    get race() { return race; }, startRace, settings, input, audio, account, career,
+    get race() { return race; }, startRace, settings, input, audio, account, career, party,
     autopilot(on = true) { race.player.autopilot = on ? new RacerAI(race.player, race.track, 1.0, { drifter: true, bias: 0 }) : null; },
     simulate(sec) {
       const n = Math.round(sec / STEP);

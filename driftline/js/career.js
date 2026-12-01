@@ -20,13 +20,14 @@ export class Career {
   constructor() {
     this.cash = START_CASH;
     this.up = {};
+    this.trophies = [];
     try {
       const s = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (s && typeof s.cash === 'number') { this.cash = Math.max(0, Math.floor(s.cash)); this.up = s.up || {}; }
+      if (s && typeof s.cash === 'number') { this.cash = Math.max(0, Math.floor(s.cash)); this.up = s.up || {}; this.trophies = Array.isArray(s.trophies) ? s.trophies : []; }
     } catch (e) { /* storage unavailable: start fresh */ }
   }
 
-  data() { return { cash: this.cash, up: this.up }; }
+  data() { return { cash: this.cash, up: this.up, trophies: this.trophies }; }
 
   save() {
     try { localStorage.setItem(KEY, JSON.stringify(this.data())); } catch (e) { /* ignore */ }
@@ -37,6 +38,7 @@ export class Career {
   replace(d, persist = true) {
     this.cash = Math.max(0, Math.floor((d && d.cash) ?? START_CASH));
     this.up = (d && d.up) || {};
+    this.trophies = (d && Array.isArray(d.trophies)) ? d.trophies : [];
     if (persist) { try { localStorage.setItem(KEY, JSON.stringify(this.data())); } catch (e) { /* ignore */ } }
   }
 
@@ -73,6 +75,13 @@ export class Career {
   }
 
   earn(amount) { this.cash += amount; this.save(); }
+
+  /** a party cup win: { date, rivals: [names], pts, car } (newest first, the latest 50 kept) */
+  addTrophy(t) {
+    this.trophies.unshift(t);
+    if (this.trophies.length > 50) this.trophies.length = 50;
+    this.save();
+  }
 }
 
 /** a copy of a car spec with its upgrades applied (physics + garage stat bars) */
