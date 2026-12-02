@@ -27,28 +27,40 @@ export class Input {
     window.addEventListener('blur', () => { this.keys.clear(); this.pointers.clear(); this._recalcTouch(); });
 
     if (touchRoot) {
-      const handle = (e) => {
-        e.preventDefault();
+      this.touchRoot = touchRoot;
+      // Touch screens: rebuild the pressed buttons from the full list of fingers on every touch event.
+      // Phones sometimes never report a lifted finger (notifications, system swipes, long presses); tracking
+      // fingers one by one then leaves a button stuck "on" or ignored. The full list can't go stale.
+      const fromTouches = e => {
+        if (touchRoot.hidden) { if (this.pointers.size) { this.pointers.clear(); this._recalcTouch(); } return; }
+        if (e.cancelable && touchRoot.contains(e.target)) e.preventDefault();
         this.usingTouch = true;
         this.lastSource = 'touch';
-        if (e.type === 'pointerup' || e.type === 'pointercancel') {
-          this.pointers.delete(e.pointerId);
-        } else {
-          const el = document.elementFromPoint(e.clientX, e.clientY);
-          const btn = el && el.closest('[data-ctl]');
-          if (btn && touchRoot.contains(btn)) this.pointers.set(e.pointerId, btn.dataset.ctl);
-          else if (e.type === 'pointerdown') this.pointers.delete(e.pointerId);
-          else if (this.pointers.has(e.pointerId)) {
-            // finger slid off a control: keep steering buttons sliding, release others
-            this.pointers.delete(e.pointerId);
-          }
+        this.pointers.clear();
+        for (const t of e.touches) {
+          const ctl = this._ctlAt(t.clientX, t.clientY);
+          if (ctl) this.pointers.set('t' + t.identifier, ctl);
         }
         this._recalcTouch();
       };
-      for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-        touchRoot.addEventListener(t, handle, { passive: false });
-      }
+      for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(t, fromTouches, { passive: false, capture: true });
+      // mouse and pen (and touch on browsers without touch events) go through pointer events
+      const fromPointer = e => {
+        if (e.pointerType === 'touch' && 'ontouchstart' in window) { e.preventDefault(); return; }
+        e.preventDefault();
+        if (e.type === 'pointerup' || e.type === 'pointercancel' || e.type === 'lostpointercapture') this.pointers.delete(e.pointerId);
+        else if (e.type === 'pointerdown' || e.buttons || e.pointerType === 'touch') {
+          const ctl = this._ctlAt(e.clientX, e.clientY);
+          if (ctl) this.pointers.set(e.pointerId, ctl); else this.pointers.delete(e.pointerId);
+        }
+        this._recalcTouch();
+      };
+      for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) touchRoot.addEventListener(t, fromPointer, { passive: false });
       touchRoot.addEventListener('contextmenu', e => e.preventDefault());
+      // the app was switched away or the screen locked: let go of everything
+      const release = () => { this.keys.clear(); if (this.pointers.size) { this.pointers.clear(); this._recalcTouch(); } };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+      window.addEventListener('pagehide', release);
     }
     window.addEventListener('gamepadconnected', () => { this.lastSource = 'gamepad'; });
   }
@@ -76,10 +88,19 @@ export class Input {
     return true;
   }
 
+  /** which on-screen control is under a point (null if none) */
+  _ctlAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const btn = el && el.closest('[data-ctl]');
+    return btn && this.touchRoot.contains(btn) ? btn.dataset.ctl : null;
+  }
+
   _recalcTouch() {
-    for (const k in this.touch) this.touch[k] = false;
-    for (const ctl of this.pointers.values()) this.touch[ctl] = true;
-    document.querySelectorAll('[data-ctl]').forEach(b => b.classList.toggle('on', !!this.touch[b.dataset.ctl]));
+    const next = {};
+    for (const ctl of this.pointers.values()) next[ctl] = true;
+    let changed = false;
+    for (const k in this.touch) if (this.touch[k] !== !!next[k]) { this.touch[k] = !!next[k]; changed = true; }
+    if (changed && this.touchRoot) this.touchRoot.querySelectorAll('[data-ctl]').forEach(b => b.classList.toggle('on', !!this.touch[b.dataset.ctl]));
   }
 
   consume(action) {

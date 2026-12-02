@@ -1,9 +1,13 @@
-// Online party races between friends. Browsers connect to each other directly (WebRTC through PeerJS);
-// the free PeerJS cloud server only introduces them. The host's browser runs the party: it keeps the
-// player list, passes car positions between guests and scores the cup (one race on each of the three maps).
+// Online party races between friends. Every player connects out to a public message relay (MQTT over a
+// secure WebSocket), so it works on phone networks and home Wi-Fi that block direct connections between
+// devices. The host's browser runs the party: it keeps the player list and scores the cup (one race on each
+// of the three maps). Car positions go straight from each player to everyone else through the relay.
 
-const PEERJS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-const PREFIX = 'driftline-party-';
+const MQTT_JS = 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';
+// two independent public relays; the first letter of a party code says which one the party is on
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const brokers = () => window.__PARTY_BROKERS || BROKERS; // tests use a local relay
+const TOPIC = code => `driftline/party/v2/${code}`;
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I mix-ups when reading a code aloud
 export const MAX_PLAYERS = 6;
 export const POINTS = [10, 7, 5, 3, 2, 1];
@@ -12,23 +16,26 @@ export const PARTY_COLORS = ['#ff6b1a', '#1e88e5', '#22a447', '#d4a000', '#e5393
 export const FINISH_WAIT = 60; // seconds the others get after the first driver finishes
 export const NEXT_WAIT = 15; // seconds between races
 const LOAD_WAIT = 25;
+const BEAT = 2500; // heartbeat interval (ms)
+const LOST = 30000; // nothing heard for this long: the other side is gone
+const JOIN_WAIT = 20000;
 
 export class PartyError extends Error {}
 
-let peerLib = null;
-function loadPeer() {
-  if (!peerLib) {
-    peerLib = new Promise((ok, fail) => {
-      if (window.peerjs) { ok(window.peerjs); return; }
+let lib = null;
+function loadMqtt() {
+  if (!lib) {
+    lib = new Promise((ok, fail) => {
+      if (window.mqtt && window.mqtt.connect) { ok(window.mqtt); return; }
       const s = document.createElement('script');
-      s.src = PEERJS;
+      s.src = MQTT_JS;
       s.async = true;
-      s.onload = () => (window.peerjs ? ok(window.peerjs) : fail(new Error('peerjs missing')));
-      s.onerror = () => fail(new Error('peerjs failed to load'));
+      s.onload = () => (window.mqtt && window.mqtt.connect ? ok(window.mqtt) : fail(new Error('mqtt missing')));
+      s.onerror = () => fail(new Error('mqtt failed to load'));
       document.head.appendChild(s);
-    }).catch(e => { peerLib = null; throw new PartyError('Could not reach the party service. Check your internet and try again.'); });
+    }).catch(() => { lib = null; throw new PartyError('Could not load the party service. Check your internet and try again.'); });
   }
-  return peerLib;
+  return lib;
 }
 
 const clean = me => ({
@@ -38,11 +45,11 @@ const clean = me => ({
   stripes: !!me.stripes,
 });
 
-function newCode() {
-  let s = '';
-  for (let i = 0; i < 5; i++) s += ALPHA[Math.floor(Math.random() * ALPHA.length)];
-  return s;
+const rand = n => { let s = ''; for (let i = 0; i < n; i++) s += ALPHA[Math.floor(Math.random() * ALPHA.length)]; return s; };
+function newCode(broker, n) {
+  for (;;) { const c = rand(5); if (ALPHA.indexOf(c[0]) % n === broker) return c; }
 }
+const brokerOf = code => ALPHA.indexOf(code[0]) % brokers().length;
 
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -55,21 +62,28 @@ export class Party {
   constructor() {
     this.handlers = {};
     this._reset();
+    // closing or reloading the tab: tell the others right away instead of letting them time out
+    window.addEventListener('pagehide', () => { if (this.active) this.leave(); });
   }
 
   _reset() {
-    this.peer = null;
+    if (this._beat) clearInterval(this._beat);
+    this._beat = 0;
+    this.client = null;
+    this.base = '';
     this.active = false;
     this.isHost = false;
     this.code = '';
     this.myId = '';
-    this.conns = new Map(); // host: guest id -> connection
-    this.hostConn = null; // guest: connection to the host
+    this.seen = new Map(); // host: guest id -> last time heard
+    this.hostSeen = 0;
     this.players = [];
     this.opts = { laps: 2, traffic: true, police: true, upgrades: true };
     this.inCup = false;
     this.cup = null; // host only: scoring
     this.lastState = new Map(); // host: latest progress of every driver (for unfinished drivers at the end of a race)
+    this._join = null;
+    this._lastRound = -1;
   }
 
   on(type, fn) { (this.handlers[type] ||= []).push(fn); }
@@ -85,179 +99,208 @@ export class Party {
     return u.toString();
   }
 
-  // ------------------------------------------------------------ connecting
-  _peerOpts() { return window.__PEER_OPTS || {}; } // tests point this at a local PeerServer
-
-  async _open(id) {
-    const { Peer } = await loadPeer();
+  // ------------------------------------------------------------ the relay
+  async _connect(url) {
+    const mqtt = await loadMqtt();
     return new Promise((ok, fail) => {
       let done = false;
-      const peer = id ? new Peer(id, this._peerOpts()) : new Peer(this._peerOpts());
-      const finish = (err) => {
+      const client = mqtt.connect(url, { clientId: 'dl' + rand(12), clean: true, connectTimeout: 9000, reconnectPeriod: 0, keepalive: 20, protocolVersion: 4 });
+      const end = err => {
         if (done) return;
         done = true;
         clearTimeout(t);
-        if (err) { peer.destroy(); fail(err); } else ok(peer);
+        if (err) { try { client.end(true); } catch (e) { /* ignore */ } fail(err); } else ok(client);
       };
-      const t = setTimeout(() => finish(new PartyError('The party service did not answer. Check your internet and try again.')), 15000);
-      peer.on('open', () => finish(null));
-      peer.on('error', e => finish(e));
+      const t = setTimeout(() => end(new Error('timeout')), 10000);
+      client.once('connect', () => {
+        client.options.reconnectPeriod = 1500; // from now on, reconnect by itself (phones dropping off Wi-Fi, apps switched)
+        end(null);
+      });
+      client.once('error', e => end(e || new Error('error')));
+      client.once('close', () => end(new Error('closed')));
     });
   }
 
-  _watchPeer() {
-    const peer = this.peer;
-    // losing the introduction server doesn't drop friends already connected, but new friends can't join
-    peer.on('disconnected', () => { setTimeout(() => { if (this.peer === peer && !peer.destroyed) peer.reconnect(); }, 1500); });
-    peer.on('error', e => { if (e && e.type !== 'peer-unavailable') console.warn('Driftline party:', e.type || e); });
+  _use(client, code) {
+    this.client = client;
+    this.code = code;
+    this.base = TOPIC(code);
+    this.myId = client.options.clientId;
+    client.on('message', (topic, payload) => {
+      let m;
+      try { m = JSON.parse(payload.toString()); } catch (e) { return; }
+      if (!m || typeof m !== 'object' || m.from === this.myId) return;
+      this._onMessage(topic.slice(this.base.length + 1), m);
+    });
+    client.on('reconnect', () => this._emit('net', 'reconnecting'));
+    client.on('connect', () => this._emit('net', 'ok'));
+  }
+
+  _sub(topics) {
+    return new Promise((ok, fail) => this.client.subscribe(topics.map(t => `${this.base}/${t}`), { qos: 1 }, e => (e ? fail(e) : ok())));
+  }
+
+  _pub(topic, m, qos = 1) {
+    if (!this.client) return;
+    m.from = this.myId;
+    try { this.client.publish(`${this.base}/${topic}`, JSON.stringify(m), { qos }); } catch (e) { /* offline: dropped */ }
+  }
+
+  _broadcast(m) { this._pub('a', m); }
+
+  _onMessage(sub, m) {
+    if (sub === 's') { // a car position (from anyone)
+      if (this.isHost) { this.seen.set(m.from, Date.now()); this._track(m.from, m); }
+      if (this.active) this._emit('state', m.from, m);
+      return;
+    }
+    if (this.isHost) { if (sub === 'h') this._fromGuest(m.from, m); return; }
+    if (sub === 'a' || sub === `u/${this.myId}`) {
+      if (this._join) {
+        if (m.t === 'welcome') this._join.ok();
+        else if (m.t === 'deny') this._join.fail(m.why);
+        if (sub !== 'a') return;
+      }
+      if (!this.active) return;
+      this.hostSeen = Date.now();
+      this._fromHost(m);
+    }
+  }
+
+  _startBeat() {
+    this._beat = setInterval(() => {
+      const now = Date.now();
+      if (this.isHost) {
+        this._broadcast({ t: 'lobby', players: this.players, opts: this.opts, inCup: this.inCup });
+        for (const p of this.players.slice()) if (p.id !== this.myId && now - (this.seen.get(p.id) || now) > LOST) this._dropGuest(p.id);
+      } else {
+        this._pub('h', { t: 'ping' }, 0);
+        if (now - this.hostSeen > LOST) this._closed('Lost the connection to the host.');
+      }
+    }, BEAT);
   }
 
   /** start a new party; this browser becomes the host */
   async create(me) {
-    let peer = null, code = '';
-    for (let i = 0; i < 5 && !peer; i++) {
-      code = newCode();
-      try { peer = await this._open(PREFIX + code); } catch (e) {
-        if (e && e.type === 'unavailable-id') continue; // code taken: pick another
-        throw e instanceof PartyError ? e : new PartyError('Could not create a party. Check your internet and try again.');
-      }
+    const list = brokers();
+    let client = null, bi = 0;
+    const first = Math.floor(Math.random() * list.length); // spread parties over both relays
+    for (let k = 0; k < list.length && !client; k++) {
+      bi = (first + k) % list.length;
+      try { client = await this._connect(list[bi]); } catch (e) { /* try the other relay */ }
     }
-    if (!peer) throw new PartyError('Could not create a party. Try again.');
-    this.peer = peer;
-    this.code = code;
-    this.myId = peer.id;
+    if (!client) throw new PartyError('Could not reach the party service. Check your internet and try again.');
+    this._use(client, newCode(bi, list.length));
+    try { await this._sub(['h', 's']); } catch (e) { client.end(true); this._reset(); throw new PartyError('Could not create a party. Try again.'); }
     this.isHost = true;
     this.active = true;
-    this.players = [{ ...clean(me), id: peer.id, host: true, color: 0 }];
-    peer.on('connection', c => this._onGuest(c));
-    this._watchPeer();
+    this.players = [{ ...clean(me), id: this.myId, host: true, color: 0 }];
+    this._startBeat();
     this._lobby();
   }
 
   /** join a friend's party by its code */
   async join(code, me) {
     code = normCode(code);
-    if (code.length !== 5) throw new PartyError('A party code has 5 letters and numbers.');
-    let peer;
-    try { peer = await this._open(null); } catch (e) {
-      throw e instanceof PartyError ? e : new PartyError('Could not reach the party service. Check your internet and try again.');
+    if (code.length !== 5 || ALPHA.indexOf(code[0]) < 0) throw new PartyError('A party code has 5 letters and numbers.');
+    let client;
+    try { client = await this._connect(brokers()[brokerOf(code)]); } catch (e) {
+      throw new PartyError('Could not reach the party service. Check your internet and try again.');
     }
-    this.peer = peer;
+    this._use(client, code);
     try {
+      await this._sub(['a', `u/${this.myId}`, 's']);
       await new Promise((ok, fail) => {
-        let done = false;
-        const end = err => { if (done) return; done = true; clearTimeout(t); if (err) fail(err); else ok(); };
-        const t = setTimeout(() => end(new PartyError('Could not connect to that party. Check the code. If it is right, one of you may be on a network that blocks game connections; try another Wi-Fi.')), 15000);
-        peer.on('error', e => { if (e && e.type === 'peer-unavailable') end(new PartyError(`There is no party with the code ${code}. Check it and try again.`)); });
-        const conn = peer.connect(PREFIX + code, { reliable: true });
-        conn.on('open', () => conn.send({ t: 'hello', me: clean(me) }));
-        conn.on('data', m => {
-          if (!m || typeof m !== 'object') return;
-          if (m.t === 'deny') end(new PartyError(m.why === 'full' ? `That party is full (${MAX_PLAYERS} drivers).` : 'That party is in the middle of a cup. Join when their three races are over.'));
-          else if (m.t === 'welcome') {
-            this.hostConn = conn;
-            this.myId = peer.id;
-            this.code = code;
-            this.active = true;
-            end(null);
-          } else if (this.hostConn === conn) this._fromHost(m);
-        });
-        conn.on('close', () => {
-          if (this.hostConn === conn) this._closed('The host closed the party.');
-          else end(new PartyError('That party did not let you in. Try again.'));
-        });
-        conn.on('error', () => {});
+        const hello = () => this._pub('h', { t: 'hello', me: clean(me) });
+        const iv = setInterval(hello, 2000);
+        const t = setTimeout(() => this._join.fail('none'), JOIN_WAIT);
+        this._join = {
+          ok: () => { clearInterval(iv); clearTimeout(t); this._join = null; ok(); },
+          fail: why => {
+            clearInterval(iv); clearTimeout(t); this._join = null;
+            fail(new PartyError(why === 'full' ? `That party is full (${MAX_PLAYERS} drivers).`
+              : why === 'busy' ? 'That party is in the middle of a cup. Join when their three races are over.'
+                : `No party found with the code ${code}. Check the code, and ask the host to keep Driftline open on the party screen.`));
+          },
+        };
+        hello();
       });
     } catch (e) {
-      peer.destroy();
+      try { client.end(true); } catch (x) { /* ignore */ }
       this._reset();
-      throw e;
+      throw e instanceof PartyError ? e : new PartyError('Could not join that party. Try again.');
     }
-    this._watchPeer();
+    this.active = true;
+    this.hostSeen = Date.now();
+    this._startBeat();
   }
 
   /** leave (as a guest) or close (as the host) the party */
   leave() {
-    if (!this.active && !this.peer) return;
-    const peer = this.peer;
+    if (!this.client) return;
+    const client = this.client;
     if (this.isHost) {
       this._broadcast({ t: 'close' });
       if (this.cup) for (const k of ['loadTimer', 'finTimer', 'nextTimer']) clearTimeout(this.cup[k]);
-    } else if (this.hostConn) {
-      try { this.hostConn.send({ t: 'bye' }); } catch (e) { /* ignore */ }
-    }
+    } else this._pub('h', { t: 'bye' });
     this._reset();
-    setTimeout(() => { try { peer && peer.destroy(); } catch (e) { /* ignore */ } }, 300);
+    setTimeout(() => { try { client.end(); } catch (e) { /* ignore */ } }, 400);
     this._emit('lobby');
   }
 
   _closed(why) {
     if (!this.active) return;
-    const peer = this.peer;
+    const client = this.client;
     this._reset();
-    try { peer && peer.destroy(); } catch (e) { /* ignore */ }
+    try { client && client.end(true); } catch (e) { /* ignore */ }
     this._emit('closed', why);
   }
 
   // ------------------------------------------------------------ host side
-  _onGuest(conn) {
-    conn.on('data', m => this._fromGuest(conn, m));
-    conn.on('close', () => this._dropGuest(conn.peer));
-    conn.on('error', () => {});
-  }
-
-  _fromGuest(conn, m) {
-    if (!m || typeof m !== 'object') return;
-    const id = conn.peer;
+  _fromGuest(id, m) {
+    if (!id) return;
     if (m.t === 'hello') {
-      if (this.conns.has(id)) return;
-      const deny = why => { try { conn.send({ t: 'deny', why }); } catch (e) { /* ignore */ } setTimeout(() => conn.close(), 600); };
+      const known = this.player(id);
+      if (known) { this._pub(`u/${id}`, { t: 'welcome' }); return; } // a repeated hello
+      const deny = why => this._pub(`u/${id}`, { t: 'deny', why });
       if (this.inCup) return deny('busy');
       if (this.players.length >= MAX_PLAYERS) return deny('full');
       const used = new Set(this.players.map(p => p.color));
       let color = 0;
       while (used.has(color)) color++;
-      this.conns.set(id, conn);
       this.players.push({ ...clean(m.me || {}), id, host: false, color });
-      conn.send({ t: 'welcome', id });
+      this.seen.set(id, Date.now());
+      this._pub(`u/${id}`, { t: 'welcome' });
       this._lobby();
       this._emit('joined', this.player(id));
       return;
     }
-    if (!this.conns.has(id)) return;
-    if (m.t === 'bye') { conn.close(); this._dropGuest(id); return; }
+    if (!this.player(id)) return;
+    this.seen.set(id, Date.now());
+    if (m.t === 'bye') { this._dropGuest(id); return; }
     if (m.t === 'me') {
       const p = this.player(id);
-      if (p) { Object.assign(p, clean({ ...p, ...m.me })); this._lobby(); }
-      return;
-    }
-    if (m.t === 's') {
-      m.from = id;
-      this._track(id, m);
-      for (const [gid, c] of this.conns) if (gid !== id) this._send(c, m);
-      this._emit('state', id, m);
+      Object.assign(p, clean({ ...p, ...m.me }));
+      this._lobby();
       return;
     }
     if (m.t === 'loaded' || m.t === 'fin') this._cupMsg(id, m);
   }
 
   _dropGuest(id) {
-    if (!this.conns.has(id) && !this.player(id)) return;
     const p = this.player(id);
-    this.conns.delete(id);
+    if (!p) return;
     this.players = this.players.filter(q => q.id !== id);
+    this.seen.delete(id);
     this.lastState.delete(id);
-    this._broadcast({ t: 'left', id, name: p ? p.name : '' });
-    this._emit('left', id, p ? p.name : '');
+    this._broadcast({ t: 'left', id, name: p.name });
+    this._emit('left', id, p.name);
     if (this.inCup) {
       if (this.players.length < 2) this._cancelCup('Everyone else left the party, so the cup was stopped.');
       else this._checkRound();
     }
     this._lobby();
   }
-
-  _send(conn, m) { try { if (conn.open) conn.send(m); } catch (e) { /* a guest that just dropped */ } }
-  _broadcast(m) { for (const c of this.conns.values()) this._send(c, m); }
 
   _lobby() {
     if (this.isHost) this._broadcast({ t: 'lobby', players: this.players, opts: this.opts, inCup: this.inCup });
@@ -274,14 +317,20 @@ export class Party {
   // ------------------------------------------------------------ guest side
   _fromHost(m) {
     switch (m.t) {
-      case 'lobby': this.players = m.players || []; this.opts = m.opts || this.opts; this.inCup = !!m.inCup; this._emit('lobby'); break;
-      case 'round': this.inCup = true; this._emit('round', m); break;
+      case 'lobby': {
+        this.players = m.players || [];
+        this.opts = m.opts || this.opts;
+        this.inCup = !!m.inCup;
+        if (!this.player(this.myId)) { this._closed('The host removed you from the party (connection lost).'); return; }
+        this._emit('lobby');
+        break;
+      }
+      case 'round': if (m.r === this._lastRound) return; this._lastRound = m.r; this.inCup = true; this._emit('round', m); break;
       case 'go': this._emit('go', m); break;
-      case 's': this._emit('state', m.from, m); break;
       case 'clock': this._emit('clock', m); break;
       case 'roundEnd': if (m.last) this.inCup = false; this._emit('roundEnd', m); break;
       case 'cancel': this.inCup = false; this._emit('cancel', m.why); break;
-      case 'left': this._emit('left', m.id, m.name); break;
+      case 'left': if (m.id !== this.myId) this._emit('left', m.id, m.name); break;
       case 'close': this._closed('The host closed the party.'); break;
       default: break;
     }
@@ -294,21 +343,22 @@ export class Party {
     if (this.isHost) {
       const p = this.me;
       if (p) { Object.assign(p, clean({ ...p, ...me })); this._lobby(); }
-    } else this._send(this.hostConn, { t: 'me', me });
+    } else this._pub('h', { t: 'me', me });
   }
 
   /** this car's position and speed, several times a second during a race */
   sendState(a) {
     if (!this.active) return;
     const m = { t: 's', a };
-    if (this.isHost) { m.from = this.myId; this._track(this.myId, m); this._broadcast(m); } else this._send(this.hostConn, m);
+    if (this.isHost) this._track(this.myId, m);
+    this._pub('s', m, 0);
   }
 
   loaded(r) { this._mine({ t: 'loaded', r }); }
   finished(r, time) { this._mine({ t: 'fin', r, time }); }
-  _mine(m) { if (this.isHost) this._cupMsg(this.myId, m); else if (this.hostConn) this._send(this.hostConn, m); }
+  _mine(m) { if (this.isHost) this._cupMsg(this.myId, m); else this._pub('h', m); }
 
-  _track(id, m) { const a = m.a; if (a) this.lastState.set(id, { r: a[15], prog: a[7] }); }
+  _track(id, m) { const a = m.a; if (Array.isArray(a)) this.lastState.set(id, { r: a[15], prog: a[7] }); }
 
   // ------------------------------------------------------------ the cup (host only)
   startCup() {

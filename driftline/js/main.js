@@ -468,8 +468,11 @@ function startRace(pr = null) {
   carReflections(player);
   coach.on = !flag(COACH_KEY); coach.step = 0; coach.t = 0; coach.text = null; showHint('');
   cam.init = false;
+  cam.lift = 0; cam.liftT = 0;
   cam.mode = settings.camera;
   hud.setupRace(race);
+  pixelRatio = racePR();
+  renderer.setPixelRatio(pixelRatio);
   resize();
   setState('race');
   show(null);
@@ -494,13 +497,29 @@ function warmUp() {
     chasePose(R.player, cam.mode);
     camera.position.copy(_pose.pos); camera.lookAt(_pose.look); camera.updateMatrixWorld();
     renderer.compile(R.scene, camera);
+    // send every texture to the GPU now; otherwise each one uploads (and hitches) the first time it comes into view
+    const seen = new Set();
+    R.scene.traverse(o => {
+      const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of mats) for (const k in m) {
+        const t = m[k];
+        if (t && t.isTexture && !t.isRenderTargetTexture && !t.isCubeTexture && !seen.has(t)) { seen.add(t); renderer.initTexture(t); }
+      }
+    });
     renderPass.scene = R.scene; renderPass.camera = camera;
     if (ao) { ao.scene = R.scene; ao.camera = camera; }
     updateReflections(R);
     composer.render(0);
+    // and draw the intro's first view once, so the fly-around starts on a ready frame
+    R.introT = 0;
+    const phase = R.phase;
+    R.phase = 'intro';
+    updateCamera(0);
+    R.phase = phase;
+    composer.render(0);
   } catch (e) { /* warm-up is only an optimisation */ }
   last = performance.now();
-  prT = -3; // hold the resolution steady through the intro
+  prT = 0;
   frameAvg = 16;
 }
 
@@ -791,8 +810,10 @@ function updateCamera(dt) {
       const along = ox * s + oz * c, lat = Math.abs(ox * c - oz * s);
       if (along < -1.5 && along > -dist - 2.5 && lat < 2.6) block = Math.max(block, 1 - Math.max(0, -along - 2) / (dist + 1));
     }
-    cam.lift = damp(cam.lift || 0, block, block > (cam.lift || 0) ? 6 : 2, dt);
-    const height = (far ? 3.3 : 2.05) + spd * 0.15 + cam.lift * 1.9;
+    // rise slowly and settle slower still, so cars jostling behind at the start don't bob the camera
+    cam.liftT = damp(cam.liftT || 0, block, block > (cam.liftT || 0) ? 2.5 : 0.9, dt);
+    cam.lift = damp(cam.lift || 0, cam.liftT, 4, dt);
+    const height = (far ? 3.3 : 2.05) + spd * 0.15 + cam.lift * 1.3;
     camera.position.set(p.rx - s * dist, cam.h + height, p.rz - c * dist);
     _v.set(p.rx + s * 5, cam.h + (far ? 1.1 : 1.15), p.rz + c * 5);
     camera.lookAt(_v);
@@ -1165,14 +1186,40 @@ function loop(now) {
   }
 }
 
+/* Race resolution. Changing it rebuilds every render buffer, which shows as a hitch, so: start each race at the
+   resolution that worked last time, never change it while the intro camera is flying, make one well-aimed
+   correction while the camera sits still in the countdown, then only small, rare changes while racing. */
+const MIN_PR = 0.7;
+const prMem = { key: () => 'driftline.racepr.' + settings.quality, val: null, locked: false, tried: null };
+function racePR() {
+  if (prMem.val === null) { const v = parseFloat(lsGet(prMem.key())); prMem.val = v > 0 ? v : null; }
+  return clamp(prMem.val ?? (isTouch ? Math.min(maxPR, 1.5) : maxPR), MIN_PR, maxPR);
+}
+function setPR(pr) {
+  pr = Math.round(clamp(pr, MIN_PR, maxPR) * 20) / 20;
+  if (Math.abs(pr - pixelRatio) < 0.01) return;
+  pixelRatio = pr; renderer.setPixelRatio(pr); resize();
+  prMem.val = pr; lsSet(prMem.key(), String(pr));
+}
 function adaptResolution(dt) {
+  const R = race;
+  if (!R || R.phase === 'waiting' || R.phase === 'intro') return;
+  if (R.phase === 'countdown') {
+    // one correction, aimed from the frame times measured during the intro
+    if (!R.prFixed && R.phaseT > 0.3) { R.prFixed = true; if (frameAvg > 20 || frameAvg < 12) setPR(pixelRatio * Math.sqrt(16.7 / frameAvg)); prT = 0; }
+    return;
+  }
   prT += dt;
-  if (prT < 2) return;
+  if (prT < 4) return;
   prT = 0;
-  let pr = pixelRatio;
-  if (frameAvg > 22 && pr > 0.7) pr = Math.max(0.7, pr - 0.15);
-  else if (frameAvg < 14 && pr < maxPR) pr = Math.min(maxPR, pr + 0.1);
-  if (pr !== pixelRatio) { pixelRatio = pr; renderer.setPixelRatio(pr); resize(); }
+  if (prMem.tried) {
+    // the last step down didn't speed anything up: the screen is capped (e.g. a phone in low power mode at 30 fps)
+    if (frameAvg > prMem.tried.avg * 0.92) { setPR(prMem.tried.pr); prMem.locked = true; }
+    prMem.tried = null;
+    return;
+  }
+  if (frameAvg > 24 && pixelRatio > MIN_PR && !prMem.locked) { prMem.tried = { pr: pixelRatio, avg: frameAvg }; setPR(pixelRatio * Math.sqrt(18 / frameAvg)); }
+  else if (frameAvg < 13 && pixelRatio < maxPR) setPR(pixelRatio + 0.1);
 }
 
 function handleActions() {
@@ -1476,7 +1523,7 @@ let pendingCode = normCode(new URLSearchParams(location.search).get('party'));
 const cupView = { standings: null, end: null, clockEnd: 0, nextAt: 0, final: false };
 
 // ---- friends' cars
-const NET_HZ = 20;
+const NET_HZ = 15;
 const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
 function netSend(R) {
   const now = performance.now();
@@ -1812,6 +1859,11 @@ function bindParty() {
     $('introSub').textContent = `RACE ${m.r + 1} OF ${CUP_TRACKS.length} · ${R.laps} LAP${R.laps > 1 ? 'S' : ''} · ${R.track.def.time.toUpperCase()}`;
   });
   party.on('state', (id, m) => applyNet(id, m));
+  let netDown = false;
+  party.on('net', st => {
+    if (st === 'reconnecting' && !netDown) { netDown = true; toast('Connection lost, reconnecting…'); }
+    else if (st === 'ok' && netDown) { netDown = false; toast('Reconnected'); }
+  });
   party.on('clock', m => {
     cupView.clockEnd = performance.now() + m.left * 1000;
     const R = race;
@@ -2078,6 +2130,7 @@ async function boot() {
   window.__cam = () => camera.position.toArray();
   window.__driftline = {
     get race() { return race; }, startRace, settings, input, audio, account, career, party,
+    cam, get pixelRatio() { return pixelRatio; },
     autopilot(on = true) { race.player.autopilot = on ? new RacerAI(race.player, race.track, 1.0, { drifter: true, bias: 0 }) : null; },
     simulate(sec) {
       const n = Math.round(sec / STEP);
