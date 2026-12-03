@@ -1,7 +1,7 @@
 // Builds the environment for each track: road, roadside, buildings/terrain, sky, lights.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { radialTexture, GlowPoints, makeRain } from './fx.js';
+import { radialTexture, GlowPoints, makeRain } from './fx.js?v=47d90961';
 
 // ------------------------------------------------------------------ helpers
 let SEED = 1;

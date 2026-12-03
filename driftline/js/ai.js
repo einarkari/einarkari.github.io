@@ -1,6 +1,6 @@
 // AI racers, civilian traffic and police pursuit.
 import * as THREE from 'three';
-import { Vehicle, TRAFFIC_SPEC, POLICE_SPEC } from './vehicle.js';
+import { Vehicle, TRAFFIC_SPEC, POLICE_SPEC } from './vehicle.js?v=47d90961';
 
 const clamp = THREE.MathUtils.clamp;
 

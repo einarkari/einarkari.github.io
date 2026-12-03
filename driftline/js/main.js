@@ -7,17 +7,17 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { TRACKS, Track } from './track.js';
-import { buildWorld } from './world.js';
-import { CAR_LIST, PAINTS, CarFactory, Vehicle } from './vehicle.js';
-import { RacerAI, TrafficManager, PoliceManager } from './ai.js';
-import { Particles, GlowPoints, SkidMarks, GroundQuads, SpeedLines, radialTexture, GradeShader } from './fx.js';
-import { AudioEngine } from './audio.js';
-import { HUD, fmtTime, ordinal } from './hud.js';
-import { Input } from './input.js';
-import { Career, UPGRADES, MAX_LEVEL, upgradedSpec, money } from './career.js';
-import { Account } from './account.js';
-import { Party, PartyError, POINTS, CUP_TRACKS, PARTY_COLORS, MAX_PLAYERS, FINISH_WAIT, normCode } from './party.js';
+import { TRACKS, Track } from './track.js?v=47d90961';
+import { buildWorld } from './world.js?v=47d90961';
+import { CAR_LIST, PAINTS, CarFactory, Vehicle } from './vehicle.js?v=47d90961';
+import { RacerAI, TrafficManager, PoliceManager } from './ai.js?v=47d90961';
+import { Particles, GlowPoints, SkidMarks, GroundQuads, SpeedLines, radialTexture, GradeShader } from './fx.js?v=47d90961';
+import { AudioEngine } from './audio.js?v=47d90961';
+import { HUD, fmtTime, ordinal } from './hud.js?v=47d90961';
+import { Input } from './input.js?v=47d90961';
+import { Career, UPGRADES, MAX_LEVEL, upgradedSpec, money } from './career.js?v=47d90961';
+import { Account } from './account.js?v=47d90961';
+import { Party, PartyError, POINTS, CUP_TRACKS, PARTY_COLORS, MAX_PLAYERS, FINISH_WAIT, normCode } from './party.js?v=47d90961';
 
 const $ = id => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
@@ -132,6 +132,7 @@ applyCtlSize();
 
 // ------------------------------------------------------------------ screens
 const screens = ['loading', 'welcome', 'title', 'garage', 'pause', 'results', 'cup'];
+let joining = false; // a party join is waiting for the host
 function show(name) {
   for (const s of screens) $('scr-' + s).hidden = s !== name;
   $('scr-settings').hidden = true;
@@ -140,7 +141,7 @@ function show(name) {
 
 function setState(s) {
   state = s;
-  if (isTouch) keepAwake(s === 'race' || s === 'paused');
+  if (isTouch) keepAwake(s === 'race' || s === 'paused' || party.active || joining);
   document.documentElement.dataset.state = s;
 }
 
@@ -1289,7 +1290,7 @@ function phoneSetup() {
   }
   if (settings.tilt) input.enableTilt();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && (state === 'race' || state === 'paused')) keepAwake(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (state === 'race' || state === 'paused' || party.active || joining)) keepAwake(true); });
 
 
 // ------------------------------------------------------------------ first-time flow: accounts, tutorial, in-race hints
@@ -1614,11 +1615,15 @@ function openParty(msg = '') {
   partyMsg(msg);
   renderParty();
 }
-function partyMsg(t) { $('pErr').textContent = t; }
+function partyMsg(t, info = false) { $('pErr').textContent = t; $('pErr').classList.toggle('pinfo', info); }
 function partyBusy(on, which) {
   for (const id of ['pCreate', 'pJoin', 'pName', 'pCode']) $(id).disabled = on;
   $('pCreate').textContent = on && which === 'create' ? 'Creating…' : 'Create party';
-  $('pJoin').textContent = on && which === 'join' ? 'Joining…' : 'Join';
+  // while joining, the Join button turns into Cancel
+  joining = on && which === 'join';
+  $('pJoin').disabled = on && !joining;
+  $('pJoin').textContent = joining ? 'Cancel' : 'Join';
+  $('pJoin').classList.toggle('ghost', joining);
 }
 function checkName() {
   const n = $('pName').value.trim();
@@ -1637,9 +1642,13 @@ async function joinParty() {
   if (!checkName()) return;
   const code = normCode($('pCode').value);
   if (code.length !== 5) { partyMsg('Enter the 5-letter party code your friend gave you.'); $('pCode').focus(); return; }
-  partyMsg(''); partyBusy(true, 'join');
+  partyMsg('Looking for the party…', true); partyBusy(true, 'join');
+  keepAwake(true);
   try {
-    await party.join(code, myProfile());
+    await party.join(code, myProfile(), (st, host) => {
+      if (st === 'found') partyMsg(`Found ${host ? host + "'s" : 'the'} party. Waiting for ${host || 'the host'} to let you in… If ${host || 'the host'} switched apps or the screen is off, ask them to open Driftline again.`, true);
+    });
+    partyMsg('');
     pendingCode = '';
     try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
   } catch (e) { partyMsg(e instanceof PartyError ? e.message : 'Could not join that party. Try again.'); }
@@ -1657,6 +1666,7 @@ function renderParty() {
   $('pStartView').hidden = on;
   $('pLobby').hidden = !on;
   updatePartyButton();
+  if (isTouch) keepAwake(on || joining || state === 'race' || state === 'paused');
   if (!on) return;
   $('pCodeBig').textContent = party.code;
   const ul = $('pPlayers');
@@ -1888,7 +1898,7 @@ function bindParty() {
   const click = (id, fn) => $(id).addEventListener('click', e => { audio.init(); audio.click(); fn(e); });
   click('btnParty', () => openParty());
   click('pCreate', () => createParty());
-  click('pJoin', () => joinParty());
+  click('pJoin', () => (joining ? party.cancelJoin() : joinParty()));
   click('pClose', () => { $('scr-party').hidden = true; });
   click('pClose2', () => { $('scr-party').hidden = true; });
   click('pLeave', () => leaveParty());
