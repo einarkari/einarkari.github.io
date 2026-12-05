@@ -126,6 +126,7 @@ export class Career {
       impact: 17 + u.suspension * 1.6 + b.land * 12,
       grip: b.turn * (1 + u.tires * 0.05),
       rot: b.rot * (1 + u.frame * 0.07),
+      engBrake: b.sound === '2t' ? 0.3 : b.sound === 'ev' ? 0.7 : 0.6, // 4-strokes hold back more off the gas; EVs regen
       color: s.color,
     };
   }

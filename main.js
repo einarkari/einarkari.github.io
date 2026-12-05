@@ -101,6 +101,18 @@
     const S = 0.5;
     let html = '';
     let n = 0;
+    /* Projects marked hero:true get the hero to themselves: one card on each side, labelled with its title. */
+    const hero = projects.filter((p) => p.hero && p.img);
+    if (hero.length) {
+      hero.forEach((p, i) => {
+        const side = (hero.length === 1 ? 0 : (i / (hero.length - 1)) * 2 - 1) * (innerWidth < 600 ? 0.8 : 1);
+        const style = `--t:${(side * G).toFixed(3)};--ty:0px;--r:${(side * 3).toFixed(2)}deg;--z:10;--d:${280 + n++ * 90}ms`;
+        html += `<a class="fcard" href="${esc(p.url)}" style="${style}"><img src="${esc(p.img)}" alt="" width="1440" height="900" decoding="async"><span class="fcard__tag">${esc(p.title)}</span></a>`;
+        html += `<a class="glabel" href="${esc(p.url)}" style="--t:${(side * G).toFixed(3)};--g:${esc(p.color || 'var(--private)')}"><span>${esc(p.title)}</span></a>`;
+      });
+      $('#fan').innerHTML = html;
+      return;
+    }
     GROUPS.forEach(({ key, id, side }) => {
       const list = inGroup(key).filter((p) => p.img).slice(0, 3);
       const m = list.length;

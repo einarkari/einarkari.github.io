@@ -202,8 +202,7 @@ function startRide() {
   sound.init();
   if (!career.data.seenHelp) {
     career.data.seenHelp = true; career.save();
-    toast(isTouch ? 'Hold <b>Gas</b> to ride. Hold <b>Lean back</b> in the air for a backflip.' : 'Hold <b>W</b> to ride. Hold <b>Space</b> in the air for a backflip.', 6);
-    toast('Follow the gold beams to find cash tokens.', 6);
+    toast(isTouch ? 'Hold <b>Gas</b> to ride · <b>Lean back</b> in the air to flip · follow the gold beams for cash' : 'Hold <b>W</b> to ride · <b>Space</b> in the air to flip · follow the gold beams for cash', 5);
   }
   buildHints();
 }
@@ -387,7 +386,7 @@ function toast(html, secs = 3, good = false) {
   const el = document.createElement('div'); el.className = 'toast' + (good ? ' good' : ''); el.innerHTML = html;
   $('toasts').appendChild(el);
   setTimeout(() => el.remove(), secs * 1000);
-  while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
+  while ($('toasts').children.length > 2) $('toasts').firstChild.remove();
 }
 function feed(html, cls = '') {
   const f = $('hFeed');
@@ -598,7 +597,8 @@ function updateBikeVisual(dt, inp) {
   bike.body.quaternion.setFromEuler(tmpE);
   const pivot = tmpV.set(0, lerp(0.05, 0.95, clamp(Math.abs(whip) * 3, 0, 1)), lerp(-0.74, -0.2, clamp(Math.abs(whip) * 3, 0, 1)));
   bike.body.position.copy(pivot).sub(pivot.clone().applyQuaternion(bike.body.quaternion));
-  bike.body.position.y -= ph.compress * 0.05;
+  bike.body.position.y -= ph.compress * 0.05 + (ph.dive || 0) * 0.04;
+  if (ph.dive > 0.01 && ph.grounded) { tmpQ.setFromAxisAngle(tmpV2.set(1, 0, 0), ph.dive * 0.07); bike.body.quaternion.premultiply(tmpQ); }
   bike.animate(dt, { speed: ph.grounded ? ph.spd : (inp.throttle ? 30 : 8), steer: ph.grounded ? -inp.steer * clamp(1 - Math.abs(ph.spd) / 20, 0.15, 1) * 0.42 : 0, compress: ph.compress });
   bike.root.updateMatrixWorld(true);
 
@@ -630,6 +630,9 @@ function updateBikeVisual(dt, inp) {
   const lb = !ph.grounded ? ((inp.leanBack ? 1 : 0) - (inp.leanFwd ? 1 : 0) + inp.leanAxis) : 0;
   if (P !== poseTmp) { blendPose(P, P, 0, poseTmp); P = poseTmp; }
   P.hip.y -= c * 0.2; P.chest.y -= c * 0.16; P.head.y -= c * 0.14; P.cam.y -= c * 0.14;
+  // under braking the body pitches forward with the fork and the rider braces back against it
+  const dv = ph.grounded ? (ph.dive || 0) : 0;
+  P.cam.y -= dv * 0.06; P.cam.z += dv * 0.03; P.camPitch -= dv * 0.05; P.hip.z -= dv * 0.06;
   P.chest.z -= clamp(lb, -1, 1) * 0.08; P.head.z -= clamp(lb, -1, 1) * 0.08; P.cam.z -= clamp(lb, -1, 1) * 0.06;
   G.rider.pose(P);
   return P;
@@ -665,11 +668,11 @@ function updateCamera(dt, P) {
     bike_localToWorld(tmpV);
     tmpE.set(-ph.pitch, ph.yaw, ph.roll * 0.45 + P.camRoll, 'YXZ');
     tmpQ.setFromEuler(tmpE);
-    const look = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.2 + P.camPitch - (G.sitW || 0) * 0.02, Math.PI, 0, 'YXZ'));
+    const look = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.13 + P.camPitch - (G.sitW || 0) * 0.02, Math.PI, 0, 'YXZ'));
     tmpQ.multiply(look);
     if (!camInit) { camQ.copy(tmpQ); camP.copy(tmpV); camInit = true; }
     camQ.slerp(tmpQ, 1 - Math.exp(-dt * (ph.air ? 22 : 16)));
-    camP.lerp(tmpV, 1 - Math.exp(-dt * 40));
+    camP.copy(tmpV); // the eyes ride with the bike; smoothing here would leave the arms behind in a flip
     camera.position.copy(camP); camera.quaternion.copy(camQ);
     fovTarget = S.fov + clamp(Math.hypot(ph.vx, ph.vz) * 3.6 * 0.07, 0, 14);
   } else {
@@ -713,7 +716,14 @@ function menuCamera(dt) {
 
 function emitDust(dt, inp) {
   const ph = G.phys, d = G.dust;
+  sound.skid(ph.grounded && !ph.crashed ? (ph.skid || 0) : 0);
   if (!ph.grounded || ph.crashed) return;
+  if (ph.skid > 0.05) {
+    // a skidding rear tyre drags up a low cloud
+    G.skidAcc = (G.skidAcc || 0) + ph.skid * 70 * dt;
+    const fx = Math.sin(ph.yaw), fz = Math.cos(ph.yaw);
+    for (; G.skidAcc > 1; G.skidAcc--) d.emit(ph.pos.x - fx * 0.75 + (Math.random() - 0.5) * 0.4, ph.pos.y + 0.05, ph.pos.z - fz * 0.75 + (Math.random() - 0.5) * 0.4, fx * ph.spd * 0.35 + (Math.random() - 0.5) * 1.2, 0.3 + Math.random() * 0.7, fz * ph.spd * 0.35 + (Math.random() - 0.5) * 1.2, 0.4 + Math.random() * 0.5, 1 + Math.random() * 0.8, 0.38, 2.6);
+  }
   const sp = Math.abs(ph.spd);
   const dirt = G.terrain.dirtAt(ph.pos.x, ph.pos.z);
   const rate = (sp > 2 ? (inp.throttle * 40 + sp * 1.6) : 0) * (0.25 + dirt * 0.75);
@@ -843,7 +853,7 @@ function frame(now) {
   G.terrain.update(camera.position.x, camera.position.z);
   G.world.update(dt, ph.pos);
   G.dust.update(dt);
-  if (riding) { updateHud(dt); G.rideT = (G.rideT || 0) + dt; $('hints').style.opacity = G.rideT < 75 ? 1 : 0; }
+  if (riding) { updateHud(dt); G.rideT = (G.rideT || 0) + dt; $('hints').style.opacity = G.rideT < 14 || input.keys.has('KeyH') ? 1 : 0; }
   // engine sound
   const hs = Math.hypot(ph.vx, ph.vz);
   const ratio = clamp(Math.abs(ph.spd || 0) / spec.top, 0, 1);
@@ -879,7 +889,7 @@ function frame(now) {
   }
 })();
 window.__hangtime = {
-  G, career, camera, renderer, scene, setState, loadMap, passes: () => ({ composer, bloomPass, gradePass }),
+  G, career, camera, renderer, scene, sound, setState, loadMap, passes: () => ({ composer, bloomPass, gradePass }),
   // test hook: run the physics for a while with fixed inputs
   simulate(secs, inp = {}) {
     const base = { steer: 0, throttle: 0, brake: 0, leanBack: false, leanFwd: false, leanAxis: 0, tricks: {} };

@@ -99,8 +99,8 @@ export const GradeShader = {
     col *= mix(vec3(1.0), uTint, uTintAmt);
     // goggle frame: rounded dark edge, wider than tall
     vec2 g = abs(c) * vec2(2.0, 2.0);
-    float frame = smoothstep(0.86, 1.04, pow(pow(g.x * 0.96, 4.0) + pow(g.y * 1.02, 4.0), 0.25));
-    col *= 1.0 - frame * 0.72 * uGoggle;
+    float frame = smoothstep(0.9, 1.06, pow(pow(g.x * 0.96, 4.0) + pow(g.y * 1.02, 4.0), 0.25));
+    col *= 1.0 - frame * 0.5 * uGoggle;
     col *= 1.0 - uVig * smoothstep(0.35, 1.0, r);
     col = mix(col, vec3(l * 1.2, l * 0.2, l * 0.15), uRed);
     col += uFlash;

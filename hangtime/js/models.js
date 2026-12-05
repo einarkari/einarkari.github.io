@@ -322,9 +322,10 @@ export class Rider {
     this.head.add(shell, chin, peak, gog);
     this.head.traverse(o => { if (o.isMesh) o.castShadow = true; });
     this.root.add(this.torso, this.head);
-    this.arms = [0, 1].map(() => ({ up: limb(0.055, 0.22, M.jersey), lo: limb(0.048, 0.22, M.jersey2), hand: this._glove() }));
+    this.arms = [0, 1].map(() => ({ up: limb(0.055, 0.24, M.jersey), lo: limb(0.048, 0.24, M.jersey2), hand: this._glove(),
+      sh: new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 10), M.jersey), el: new THREE.Mesh(new THREE.SphereGeometry(0.053, 12, 8), M.jersey2) }));
     this.legs = [0, 1].map(() => ({ up: limb(0.075, 0.33, M.pants), lo: limb(0.062, 0.3, M.pants), knee: new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), M.knee), foot: this._boot() }));
-    for (const a of this.arms) this.root.add(a.up, a.lo, a.hand);
+    for (const a of this.arms) { a.sh.castShadow = a.el.castShadow = true; this.root.add(a.up, a.lo, a.hand, a.sh, a.el); }
     for (const l of this.legs) this.root.add(l.up, l.lo, l.knee, l.foot);
     this.setGear(gear);
     this.fp = false;
@@ -363,6 +364,7 @@ export class Rider {
     this.fp = on;
     this.head.visible = !on;
     this.torso.visible = !on;
+    for (const a of this.arms) a.sh.visible = !on;
   }
 
   /**
@@ -380,10 +382,16 @@ export class Rider {
     const side = new THREE.Vector3(1, 0, 0).applyQuaternion(this.torso.quaternion);
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? 1 : -1;
-      const sh = P.chest.clone().addScaledVector(side, s * shoulderW).add(new THREE.Vector3(0, 0.04, 0));
+      // in first person the shoulders sit just behind and below the eyes, out of view, so the arms
+      // always come in from the edge of the screen and never float loose when the pose moves
+      const sh = this.fp
+        ? P.cam.clone().add(new THREE.Vector3(s * 0.19, -0.2, -0.15))
+        : P.chest.clone().addScaledVector(side, s * shoulderW).add(new THREE.Vector3(0, 0.04, 0));
       const a = this.arms[i];
-      const elbow = ik(sh, P.hands[i], 0.3, 0.3, new THREE.Vector3(s * 0.8, -0.6, -0.3));
+      // elbows up and out, the way riders hold the bars
+      const elbow = ik(sh, P.hands[i], 0.31, 0.31, new THREE.Vector3(s * 0.9, 0.12, -0.4));
       place(a.up, sh, elbow); place(a.lo, elbow, P.hands[i]);
+      a.sh.position.copy(sh); a.el.position.copy(elbow);
       a.hand.position.copy(P.hands[i]);
       a.hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), P.hands[i].clone().sub(elbow).normalize());
       const hp = P.hip.clone().addScaledVector(side, s * hipW);
@@ -425,7 +433,7 @@ export const POSES = {
   ride: { hip: V(0, 1.0, -0.22), chest: V(0, 1.38, 0.0), head: V(0, 1.58, 0.1), hands: [GRIP_L, GRIP_R], feet: [PEG_L, PEG_R], cam: V(0, 1.5, 0.1), camPitch: 0, camRoll: 0 },
   sit: { hip: V(0, 1.02, -0.3), chest: V(0, 1.4, -0.12), head: V(0, 1.6, -0.02), hands: [GRIP_L, GRIP_R], feet: [PEG_L, PEG_R], cam: V(0, 1.52, -0.02), camPitch: 0, camRoll: 0 },
   superman: { hip: V(0, 1.42, -0.55), chest: V(0, 1.42, -0.08), head: V(0, 1.5, 0.12), hands: [GRIP_L, GRIP_R], feet: [V(0.22, 1.5, -1.25), V(-0.22, 1.46, -1.2)], cam: V(0, 1.62, -0.05), camPitch: -0.32, camRoll: 0 },
-  nohander: { hip: V(0, 1.08, -0.24), chest: V(0, 1.46, -0.06), head: V(0, 1.66, 0.02), hands: [V(0.72, 1.62, 0.12), V(-0.72, 1.62, 0.12)], feet: [PEG_L, PEG_R], cam: V(0, 1.56, 0.02), camPitch: 0.06, camRoll: 0 },
+  nohander: { hip: V(0, 1.08, -0.24), chest: V(0, 1.46, -0.06), head: V(0, 1.66, 0.02), hands: [V(0.42, 1.74, 0.5), V(-0.42, 1.74, 0.5)], feet: [PEG_L, PEG_R], cam: V(0, 1.56, 0.02), camPitch: 0.06, camRoll: 0 },
   nacnac: { hip: V(-0.18, 1.15, -0.3), chest: V(-0.12, 1.45, -0.05), head: V(-0.14, 1.62, 0.08), hands: [GRIP_L, GRIP_R], feet: [V(-0.62, 1.05, -0.75), PEG_R], cam: V(-0.12, 1.55, 0.05), camPitch: -0.08, camRoll: -0.22 },
   cancan: { hip: V(0.06, 1.12, -0.25), chest: V(0.04, 1.44, -0.03), head: V(0.04, 1.62, 0.08), hands: [GRIP_L, GRIP_R], feet: [V(-0.5, 0.9, 0.38), PEG_R], cam: V(0.04, 1.53, 0.06), camPitch: -0.12, camRoll: 0.1 },
   heelclicker: { hip: V(0, 1.12, -0.42), chest: V(0, 1.42, -0.2), head: V(0, 1.6, -0.1), hands: [GRIP_L, GRIP_R], feet: [V(0.08, 1.28, 0.78), V(-0.08, 1.28, 0.78)], cam: V(0, 1.55, -0.12), camPitch: -0.05, camRoll: 0 },

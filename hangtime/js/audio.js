@@ -1,4 +1,10 @@
-// Synthesised sound: engine, wind, landings, crashes and the cash register.
+// Sound: a sampled dirt bike engine (three real recordings, crossfaded and pitched with the revs),
+// plus synthesised wind, tyres, landings, crashes and the cash register.
+// Engine recordings (all CC0, from freesound.org):
+//   idle  - "motorcycle dirt bike motocross start idle, rev, stop..." by kyles (#450034)
+//   mid   - "S22-11 2-Stroke dirt bike; small motorcycle" by craigsmith (#675214)
+//   high  - "YZ5hhh" by vumseplutten1709 (#430916)
+const LAYERS = [{ id: 'idle', f0: 36.1 }, { id: 'mid', f0: 95.4 }, { id: 'high', f0: 224.6 }];
 export class Sound {
   constructor() { this.ctx = null; this.vol = 0.8; this.muted = false; this.type = '2t'; }
 
@@ -42,7 +48,33 @@ export class Sound {
     this.dirtF = ctx.createBiquadFilter(); this.dirtF.type = 'lowpass'; this.dirtF.frequency.value = 500;
     this.dirtG = ctx.createGain(); this.dirtG.gain.value = 0;
     dn.connect(this.dirtF); this.dirtF.connect(this.dirtG); this.dirtG.connect(this.out); dn.start();
+    // tyre skid under hard braking
+    const sk = ctx.createBufferSource(); sk.buffer = nb; sk.loop = true; sk.playbackRate.value = 1.3;
+    this.skidF = ctx.createBiquadFilter(); this.skidF.type = 'bandpass'; this.skidF.frequency.value = 1100; this.skidF.Q.value = 0.9;
+    this.skidG = ctx.createGain(); this.skidG.gain.value = 0;
+    sk.connect(this.skidF); this.skidF.connect(this.skidG); this.skidG.connect(this.out); sk.start();
     this.setBike(this.type, this.pitch || 1);
+    this._loadSamples();
+  }
+
+  async _loadSamples() {
+    const ctx = this.ctx;
+    try {
+      const bufs = await Promise.all(LAYERS.map(l => fetch(new URL(`../audio/${l.id}.wav`, import.meta.url)).then(r => r.arrayBuffer()).then(b => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))));
+      // throttle opens the sound up; off throttle it's muffled, like the real thing
+      this.sTone = ctx.createBiquadFilter(); this.sTone.type = 'lowpass'; this.sTone.frequency.value = 2500; this.sTone.Q.value = 0.7;
+      this.sBody = ctx.createBiquadFilter(); this.sBody.type = 'peaking'; this.sBody.frequency.value = 140; this.sBody.gain.value = 3; this.sBody.Q.value = 0.8;
+      this.sOut = ctx.createGain(); this.sOut.gain.value = 0;
+      this.sTone.connect(this.sBody); this.sBody.connect(this.sOut); this.sOut.connect(this.out);
+      this.layers = LAYERS.map((l, i) => {
+        const src = ctx.createBufferSource(); src.buffer = bufs[i]; src.loop = true;
+        const g = ctx.createGain(); g.gain.value = 0;
+        src.connect(g); g.connect(this.sTone);
+        src.start(ctx.currentTime, Math.random() * bufs[i].duration);
+        return { ...l, src, g };
+      });
+      this.sampled = true;
+    } catch (e) { this.sampled = false; /* keep the synth engine */ }
   }
 
   setBike(type, pitch = 1) { this.type = type; this.pitch = pitch; }
@@ -61,7 +93,21 @@ export class Sound {
     this.lfo.frequency.setTargetAtTime(this.type === '2t' ? f : f * 0.5, t, k);
     this.o3.frequency.setTargetAtTime(220 + rpm * 1500, t, k);
     this.lp.frequency.setTargetAtTime(500 + load * 2600 + rpm * 900, t, k);
-    const vol = active ? (ev ? 0 : 0.14 + load * 0.16) : 0;
+    const vol = active ? (ev || this.sampled ? 0 : 0.14 + load * 0.16) : 0;
+    if (this.sampled) {
+      // engine firing frequency: ~36 Hz at idle up to ~270 Hz at the limiter (2-strokes rev a bit higher)
+      const rn = Math.min(1, Math.max(0, (rpm - 0.17) / 0.83)); // the game idles at rpm ~0.18
+      const F = (36 + rn * (this.type === '2t' ? 240 : 205)) * (0.75 + this.pitch * 0.25);
+      const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+      const w = [1 - sm(48, 88, F), sm(48, 88, F) * (1 - sm(135, 195, F)), sm(135, 195, F)];
+      this.layers.forEach((l, i) => {
+        l.src.playbackRate.setTargetAtTime(F / l.f0, t, 0.05);
+        l.g.gain.setTargetAtTime(Math.sqrt(w[i]), t, 0.06);
+      });
+      this.sTone.frequency.setTargetAtTime(1300 + load * 4200 + rpm * 1500, t, 0.06);
+      this.sBody.gain.setTargetAtTime(this.type === '2t' ? 1 : 5, t, 0.2);
+      this.sOut.gain.setTargetAtTime(active && !ev ? 0.3 + load * 0.28 + rpm * 0.12 : 0, t, 0.07);
+    }
     this.eng.gain.setTargetAtTime(active ? 1 : 0, t, 0.1);
     this.am.gain.setTargetAtTime(vol * 2.2, t, k);
     this.g3.gain.setTargetAtTime(active && ev ? 0.03 + load * 0.05 : 0, t, k);
@@ -69,6 +115,9 @@ export class Sound {
     this.windF.frequency.setTargetAtTime(500 + speed * 25, t, 0.2);
     this.dirtG.gain.setTargetAtTime(active && !airborne ? Math.min(0.25, speed * 0.012) * (0.5 + onDirt * 0.5) : 0, t, 0.08);
   }
+
+  /** 0..1 how hard the tyres are skidding */
+  skid(v) { if (this.skidG) this.skidG.gain.setTargetAtTime(Math.min(0.35, v * 0.35), this.ctx.currentTime, 0.05); }
 
   _burst(dur, freq, gain, type = 'lowpass') {
     if (!this.ctx) return;

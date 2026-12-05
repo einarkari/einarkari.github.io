@@ -1,0 +1,12 @@
+Engine sound loops for Hangtime.
+Cut from these recordings on freesound.org, all released under CC0 (public domain):
+
+idle.wav  - "motorcycle dirt bike motocross start idle, rev, stop..." by kyles
+            https://freesound.org/s/450034/
+mid.wav   - "S22-11 2-Stroke dirt bike; small motorcycle" by craigsmith
+            https://freesound.org/s/675214/
+high.wav  - "YZ5hhh" by vumseplutten1709
+            https://freesound.org/s/430916/
+
+Each file is a short seamless loop, resampled to 32 kHz mono. The game pitches
+and crossfades them with engine rpm.

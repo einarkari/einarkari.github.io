@@ -32,7 +32,7 @@ export class BikePhysics {
     this.pitch = Math.atan2(hf - hr, WHEELBASE); this.gp = this.pitch;
     this.pitchVel = 0; this.roll = 0; this.whip = 0;
     this.grounded = true; this.air = false; this.airT = 0; this.gap = 0;
-    this.preload = 0; this.compress = 0; this.wheelie = 0;
+    this.preload = 0; this.compress = 0; this.wheelie = 0; this.brakeF = 0; this.dive = 0; this.skid = 0;
     this.crashed = false; this.crashT = 0;
     this.jump = null;
     for (const k in this.trickW) this.trickW[k] = 0;
@@ -75,10 +75,20 @@ export class BikePhysics {
         const climb = clamp(1 - (gp - 0.22) * 2.6, 0.2, 1);
         a += spec.accel * inp.throttle * (0.35 + 0.65 * f) * (spd > top ? 0 : 1) * climb;
       }
-      if (inp.brake > 0) {
-        if (spd > 0.6) a -= 16 * inp.brake;
-        else if (spd > -5) a -= 5 * inp.brake;
+      // brakes: pressure builds over a moment, and stopping power is limited by tyre grip
+      // (~0.8 g on hard-packed dirt, less on grass); squeeze too hard at speed and the rear skids
+      this.brakeF = lerp(this.brakeF || 0, inp.brake, 1 - Math.exp(-dt * (inp.brake > (this.brakeF || 0) ? 7 : 12)));
+      const mu = (0.62 + onDirt * 0.18) * (0.85 + 0.15 * spec.grip);
+      if (this.brakeF > 0.02) {
+        if (spd > 0.6) a -= mu * G * this.brakeF * (0.55 + 0.45 * clamp(spd / 6, 0, 1));
+        else if (spd > -5 && inp.brake > 0) a -= 4 * inp.brake; // nearly stopped: back up slowly
       }
+      this.skid = this.brakeF > 0.55 && spd > 5 ? clamp((this.brakeF - 0.55) * 2.4, 0, 1) * clamp((spd - 5) / 10, 0, 1) : 0;
+      if (this.skid > 0) lat += (Math.random() - 0.5) * this.skid * 6 * dt; // the rear steps out a little
+      // closing the throttle slows a four-stroke more than a two-stroke (engine braking)
+      if (!inp.throttle && spd > 3) a -= spec.engBrake ?? 0.45;
+      // the fork dives under braking and rebounds when you let go
+      this.dive = lerp(this.dive || 0, spd > 1 ? this.brakeF * clamp(spd / 8, 0, 1) : 0, 1 - Math.exp(-dt * 9));
       a -= 0.0032 * spd * Math.abs(spd);
       a -= Math.sign(spd) * (0.35 + (1 - onDirt) * 0.35) * (Math.abs(spd) > 0.2 ? 1 : 0);
       a -= G * sg;
@@ -116,6 +126,9 @@ export class BikePhysics {
       if (Math.abs(L) > 0.05) {
         this.pitchVel += L * acc * dt;
         this.pitchVel = clamp(this.pitchVel, -maxV, maxV);
+      } else if (inp.brake > 0) {
+        // tapping the rear brake in the air stops the wheel spinning and drops the nose, like the real trick
+        this.pitchVel -= inp.brake * 2.4 * spec.rot * dt;
       } else {
         this.pitchVel *= Math.exp(-dt * 4.5);
         // gentle landing help: nose follows the flight path when you're close to upright
