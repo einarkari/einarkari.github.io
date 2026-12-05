@@ -612,7 +612,7 @@ function updateBikeVisual(dt, inp) {
   }
   let best = null, bw = 0;
   for (const t of TRICKS) if (ph.trickW[t.id] > bw) { bw = ph.trickW[t.id]; best = t.id; }
-  let P = poseBase;
+  let P = poseBase, openHands = 0;
   if (best && bw > 0.001) {
     const T = POSES[best];
     bodyM.compose(bike.body.position, bike.body.quaternion, bike.body.scale);
@@ -624,7 +624,10 @@ function updateBikeVisual(dt, inp) {
     poseTrick.camPitch = T.camPitch; poseTrick.camRoll = T.camRoll;
     const e = bw * bw * (3 - 2 * bw);
     P = blendPose(poseBase, poseTrick, e, poseTmp);
+    // let go of the bars (and open the hands) only once they're well clear of them
+    if (best === 'nohander') openHands = clamp((e - 0.25) / 0.5, 0, 1);
   }
+  G.rider.open = openHands;
   // soak up landings, lean back with the flip input
   const c = ph.compress;
   const lb = !ph.grounded ? ((inp.leanBack ? 1 : 0) - (inp.leanFwd ? 1 : 0) + inp.leanAxis) : 0;

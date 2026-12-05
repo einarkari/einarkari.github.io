@@ -322,7 +322,7 @@ export class Rider {
     this.head.add(shell, chin, peak, gog);
     this.head.traverse(o => { if (o.isMesh) o.castShadow = true; });
     this.root.add(this.torso, this.head);
-    this.arms = [0, 1].map(() => ({ up: limb(0.055, 0.24, M.jersey), lo: limb(0.048, 0.24, M.jersey2), hand: this._glove(),
+    this.arms = [1, -1].map(s => ({ up: limb(0.056, 0.24, M.jersey), lo: limb(0.047, 0.24, M.jersey2), hand: this._hand(s),
       sh: new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 10), M.jersey), el: new THREE.Mesh(new THREE.SphereGeometry(0.053, 12, 8), M.jersey2) }));
     this.legs = [0, 1].map(() => ({ up: limb(0.075, 0.33, M.pants), lo: limb(0.062, 0.3, M.pants), knee: new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), M.knee), foot: this._boot() }));
     for (const a of this.arms) { a.sh.castShadow = a.el.castShadow = true; this.root.add(a.up, a.lo, a.hand, a.sh, a.el); }
@@ -330,14 +330,52 @@ export class Rider {
     this.setGear(gear);
     this.fp = false;
   }
-  _glove() {
-    const g = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.1), this.mats.glove);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.07), this.mats.glove2); back.position.set(0, 0.03, -0.005);
-    const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.05, 3, 8), this.mats.glove); fingers.rotation.z = Math.PI / 2; fingers.position.set(0, -0.02, 0.045);
-    g.add(palm, back, fingers);
-    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  /**
+   * A gloved hand with a thumb and four fingers, each finger bending at three knuckles.
+   * Local frame: +z points to the fingertips, +y is the back of the hand, the origin is the
+   * centre of the handlebar grip. s = +1 for the left hand, -1 for the right.
+   */
+  _hand(s) {
+    const M = this.mats, g = new THREE.Group();
+    const seg = (r, len, mat) => { const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 8), mat); m.rotation.x = Math.PI / 2; m.position.z = len / 2; m.castShadow = true; return m; };
+    // a rounded palm, a hard knuckle guard on the back and a padded strip over the knuckles
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), M.glove); palm.scale.set(0.046, 0.021, 0.05); palm.position.set(0, 0.026, -0.04);
+    const armour = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.glove2); armour.scale.set(0.036, 0.016, 0.036); armour.position.set(0, 0.04, -0.045);
+    const knuck = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.062, 3, 8), M.glove2); knuck.rotation.z = Math.PI / 2; knuck.position.set(0, 0.036, -0.004);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.047, 0.055, 12), M.glove2); cuff.rotation.x = Math.PI / 2; cuff.position.set(0, 0.03, -0.1);
+    for (const m of [palm, armour, knuck, cuff]) { m.castShadow = true; g.add(m); }
+    g.fingers = [];
+    const lens = [0.95, 1.0, 0.95, 0.78];
+    for (let k = 0; k < 4; k++) {
+      // index finger on the thumb side (towards the middle of the bike), little finger on the outside
+      const x = -s * (0.031 - k * 0.0205), L = lens[k];
+      const ph = [0.032 * L, 0.023 * L, 0.018 * L];
+      const base = new THREE.Group(); base.position.set(x, 0.026, -0.004); g.add(base);
+      let parent = base; const joints = [base];
+      ph.forEach((len, n) => {
+        parent.add(seg(0.0118 - n * 0.0008, len, M.glove));
+        if (n < 2) { const j = new THREE.Group(); j.position.z = len; parent.add(j); joints.push(j); parent = j; }
+      });
+      g.fingers.push(joints);
+    }
+    const tb = new THREE.Group(); tb.position.set(-s * 0.038, 0.016, -0.052); g.add(tb);
+    tb.add(seg(0.0125, 0.03, M.glove));
+    const tj = new THREE.Group(); tj.position.z = 0.03; tb.add(tj); tj.add(seg(0.0115, 0.024, M.glove));
+    g.thumb = [tb, tj]; g.side = s;
+    g.wrist = new THREE.Vector3(0, 0.03, -0.1);
     return g;
+  }
+  /** close the hand round the grip (open = 0) or spread it out flat (open = 1) */
+  _curl(h, open) {
+    const c = 1 - open;
+    h.fingers.forEach((j, k) => {
+      j[0].rotation.set(1.3 * c + 0.1, (k - 1.5) * 0.12 * open * h.side, 0);
+      j[1].rotation.x = 1.35 * c + 0.12;
+      j[2].rotation.x = 0.95 * c + 0.08;
+    });
+    // the thumb hooks under the bar from the inside when gripping
+    h.thumb[0].rotation.set(lerp(1.25, 0.25, open), -h.side * lerp(0.35, 0.95, open), 0, 'YXZ');
+    h.thumb[1].rotation.x = -0.5 * c + 0.1;
   }
   _boot() {
     const g = new THREE.Group();
@@ -388,12 +426,19 @@ export class Rider {
         ? P.cam.clone().add(new THREE.Vector3(s * 0.19, -0.2, -0.15))
         : P.chest.clone().addScaledVector(side, s * shoulderW).add(new THREE.Vector3(0, 0.04, 0));
       const a = this.arms[i];
-      // elbows up and out, the way riders hold the bars
-      const elbow = ik(sh, P.hands[i], 0.31, 0.31, new THREE.Vector3(s * 0.9, 0.12, -0.4));
-      place(a.up, sh, elbow); place(a.lo, elbow, P.hands[i]);
+      // elbows up and out, the way riders hold the bars. Solve the arm to the wrist: aim the hand
+      // along the forearm with its palm on the grip, find where that puts the wrist, and solve again.
+      const pole = new THREE.Vector3(s * 0.9, 0.12, -0.4), H = P.hands[i];
+      let target = H, elbow;
+      for (let it = 0; it < 2; it++) {
+        elbow = ik(sh, target, 0.31, 0.31, pole);
+        handBasis(a.hand, H.clone().sub(elbow).normalize(), (this.open || 0) < 0.5);
+        target = a.hand.wrist.clone().applyQuaternion(a.hand.quaternion).add(H);
+      }
+      place(a.up, sh, elbow); place(a.lo, elbow, target);
       a.sh.position.copy(sh); a.el.position.copy(elbow);
-      a.hand.position.copy(P.hands[i]);
-      a.hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), P.hands[i].clone().sub(elbow).normalize());
+      a.hand.position.copy(H);
+      this._curl(a.hand, this.open || 0);
       const hp = P.hip.clone().addScaledVector(side, s * hipW);
       const l = this.legs[i];
       const knee = ik(hp, P.feet[i], 0.44, 0.44, new THREE.Vector3(s * 0.25, 0.1, 1));
@@ -404,6 +449,26 @@ export class Rider {
       l.foot.quaternion.setFromUnitVectors(UP, dir.normalize());
     }
   }
+}
+
+/** orient a hand: fingers along the forearm, knuckles across the bars, back of the hand up */
+const _hb = new THREE.Matrix4(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3();
+const _hz = new THREE.Vector3();
+function handBasis(hand, f, grip) {
+  if (grip) {
+    // on the bars the knuckles line up with the grip and the wrist bends to suit the forearm
+    _hx.set(1, 0, 0);
+    _hz.copy(f); _hz.x = 0;
+    if (_hz.lengthSq() < 1e-3) _hz.set(0, 0, 1);
+    _hz.normalize();
+  } else {
+    _hz.copy(f);
+    _hx.set(1, 0, 0).addScaledVector(f, -f.x);
+    if (_hx.lengthSq() < 1e-3) _hx.set(0, 0, 1).addScaledVector(f, -f.z);
+    _hx.normalize();
+  }
+  _hy.crossVectors(_hz, _hx);
+  hand.quaternion.setFromRotationMatrix(_hb.makeBasis(_hx, _hy, _hz));
 }
 
 /** two-bone IK: returns the middle joint between a and c, bending toward pole */
