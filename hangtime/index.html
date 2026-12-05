@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Hangtime MX: a first-person motocross game. Send huge jumps, land backflips and style tricks, earn cash for new bikes, upgrades and riding gear across five open-world maps.">
+<meta name="theme-color" content="#121316">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hangtime MX">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<title>Hangtime MX</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700;800;900&family=Saira:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Full-bleed WebGL; dark smoked-glass panels with a hot orange accent, like a race-day pit board. */
+:root {
+  --ink: #f4f5f7;
+  --dim: #a4a9b3;
+  --mute: #6d7380;
+  --glass: rgba(14, 15, 18, 0.72);
+  --glass-2: rgba(22, 24, 29, 0.86);
+  --line: rgba(255, 255, 255, 0.1);
+  --hot: #ff6a00;
+  --hot-2: #ffb21a;
+  --good: #3ddc84;
+  --bad: #ff4646;
+  --gold: #ffc61a;
+  --display: "Saira Condensed", "Arial Narrow", sans-serif;
+  --body: "Saira", "Segoe UI", system-ui, sans-serif;
+  --sl: env(safe-area-inset-left, 0px);
+  --sr: env(safe-area-inset-right, 0px);
+  --st: env(safe-area-inset-top, 0px);
+  --sb: env(safe-area-inset-bottom, 0px);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #121316; color: var(--ink); font: 15px/1.4 var(--body); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
+canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+button:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+.screen { position: fixed; inset: 0; display: flex; flex-direction: column; padding: calc(18px + var(--st)) calc(20px + var(--sr)) calc(18px + var(--sb)) calc(20px + var(--sl)); z-index: 10; }
+.glass { background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); border: 1px solid var(--line); border-radius: 14px; }
+
+/* logo */
+.logo { font-family: var(--display); font-weight: 900; font-style: italic; line-height: 0.82; letter-spacing: -0.01em; text-transform: uppercase; }
+.logo .l1 { display: block; font-size: clamp(56px, 11vw, 132px); color: #fff; text-shadow: 0 6px 30px rgba(0,0,0,0.45); }
+.logo .l2 { display: inline-block; margin-top: 8px; font-size: clamp(22px, 3.6vw, 40px); background: var(--hot); color: #121316; padding: 2px 14px 0; transform: skewX(-12deg); letter-spacing: 0.12em; }
+
+/* buttons */
+.cta { font-family: var(--display); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: 26px; letter-spacing: 0.04em; padding: 12px 34px 10px; background: var(--hot); color: #121316; border-radius: 10px; box-shadow: 0 8px 26px rgba(255,106,0,0.35); transition: transform .12s, filter .12s; }
+.cta:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.btn { font-family: var(--display); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; font-size: 18px; padding: 10px 22px 8px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid var(--line); transition: background .12s; }
+.btn:hover { background: rgba(255,255,255,0.16); }
+.btn.sm { font-size: 15px; padding: 7px 14px 5px; }
+.btn[disabled], .cta[disabled] { opacity: 0.4; pointer-events: none; }
+
+/* title */
+.title { justify-content: space-between; background: linear-gradient(90deg, rgba(10,10,12,0.78) 0%, rgba(10,10,12,0.35) 45%, rgba(10,10,12,0) 70%); }
+.title .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.title .tag { max-width: 440px; color: var(--dim); font-size: 16px; margin: 18px 0 26px; }
+.title .menu { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.title .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.profile { display: flex; gap: 14px; align-items: center; padding: 10px 16px; }
+.profile .money { font-family: var(--display); font-weight: 800; font-size: 28px; color: var(--gold); }
+.lvl { display: flex; align-items: center; gap: 8px; }
+.lvl b { font-family: var(--display); font-weight: 900; font-size: 15px; background: var(--hot); color: #121316; border-radius: 6px; padding: 2px 8px 0; }
+.xpbar { width: 110px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.14); overflow: hidden; }
+.xpbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--hot), var(--hot-2)); }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; font-size: 13px; color: var(--dim); padding: 14px 16px; max-width: 520px; }
+.keys span:nth-child(odd) { color: var(--ink); white-space: nowrap; }
+kbd { font: 600 12px var(--body); background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.18); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; color: #fff; }
+.foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.credit { color: var(--mute); font-size: 12px; }
+.credit a { color: var(--dim); }
+
+/* panels / headers */
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.head h2 { margin: 0; font-family: var(--display); font-weight: 900; font-style: italic; text-transform: uppercase; font-size: 40px; line-height: 1; }
+.head h2 small { display: block; font-size: 15px; font-style: normal; font-weight: 600; letter-spacing: 0.08em; color: var(--hot); }
+.dark-bg { background: rgba(8,8,10,0.55); }
+
+/* map cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; overflow-y: auto; padding-bottom: 8px; }
+.card { position: relative; padding: 0; overflow: hidden; display: flex; flex-direction: column; text-align: left; border-radius: 14px; border: 1px solid var(--line); background: var(--glass-2); transition: transform .15s, border-color .15s; }
+.card:hover { transform: translateY(-2px); border-color: rgba(255,106,0,0.6); }
+.card.sel { border-color: var(--hot); box-shadow: 0 0 0 2px var(--hot) inset; }
+.card .art { height: 96px; position: relative; }
+.card .art em { position: absolute; left: 12px; bottom: 8px; font-family: var(--display); font-weight: 800; font-style: normal; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; background: rgba(0,0,0,0.55); padding: 2px 8px 0; border-radius: 5px; }
+.card .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.card h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 24px; line-height: 1; text-transform: uppercase; }
+.card p { margin: 0; color: var(--dim); font-size: 13px; }
+.card .meta { display: flex; gap: 12px; font-size: 12px; color: var(--dim); margin-top: auto; padding-top: 6px; }
+.card .meta b { color: var(--ink); }
+.card.locked .art::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,0.55); }
+.card .lock { position: absolute; inset: 0; display: grid; place-items: center; z-index: 2; font-family: var(--display); font-weight: 800; font-size: 20px; text-transform: uppercase; }
+.card.locked { cursor: not-allowed; }
+.card.locked:hover { transform: none; border-color: var(--line); }
+
+/* garage */
+.garage { flex-direction: row; justify-content: flex-end; pointer-events: none; }
+.garage > * { pointer-events: auto; }
+.gpanel { width: min(520px, 100%); display: flex; flex-direction: column; padding: 16px; overflow: hidden; }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tabs button { flex: 1; font-family: var(--display); font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; font-size: 17px; padding: 8px 0 6px; border-radius: 9px; background: rgba(255,255,255,0.06); }
+.tabs button.on { background: var(--hot); color: #121316; }
+.glist { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; flex: 1; min-height: 0; }
+.item { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid transparent; text-align: left; }
+.item.cur { border-color: var(--hot); }
+.item h4 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 21px; text-transform: uppercase; line-height: 1.05; }
+.item h4 small { display: block; font-family: var(--body); font-weight: 500; font-size: 12px; text-transform: none; color: var(--dim); }
+.price { font-family: var(--display); font-weight: 800; font-size: 20px; color: var(--gold); white-space: nowrap; }
+.stats { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; color: var(--dim); }
+.stat { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); align-self: center; overflow: hidden; }
+.stat i { display: block; height: 100%; background: linear-gradient(90deg, var(--hot), var(--hot-2)); }
+.pips { display: flex; gap: 4px; }
+.pips i { width: 18px; height: 8px; border-radius: 2px; background: rgba(255,255,255,0.14); }
+.pips i.on { background: var(--hot); }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; grid-column: 1 / -1; }
+.sw { width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.2); }
+.sw.on { border-color: #fff; box-shadow: 0 0 0 2px var(--hot); }
+.gear-slot h5 { margin: 6px 0 6px; font-family: var(--display); font-size: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hot); }
+.gear-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.gopt { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid transparent; text-align: left; font-size: 13px; }
+.gopt.on { border-color: var(--hot); background: rgba(255,106,0,0.12); }
+.gopt .dot { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); }
+.gopt span { display: flex; flex-direction: column; line-height: 1.15; }
+.gopt small { color: var(--gold); font-weight: 600; }
+.gopt small.own { color: var(--good); }
+.gopt small.lockd { color: var(--mute); }
+.gfoot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; gap: 10px; }
+.gfoot .money { font-family: var(--display); font-weight: 800; font-size: 26px; color: var(--gold); }
+
+/* settings */
+.set { max-width: 560px; width: 100%; margin: auto; padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; }
+.set label { display: grid; grid-template-columns: 150px 1fr auto; gap: 12px; align-items: center; font-weight: 600; }
+.set output { color: var(--dim); min-width: 56px; text-align: right; font-size: 13px; }
+.seg { display: flex; gap: 4px; background: rgba(255,255,255,0.06); padding: 3px; border-radius: 9px; }
+.seg button { flex: 1; padding: 6px 0 4px; border-radius: 7px; font-family: var(--display); font-weight: 700; text-transform: uppercase; font-size: 15px; letter-spacing: 0.04em; }
+.seg button.on { background: var(--hot); color: #121316; }
+input[type=range] { width: 100%; accent-color: var(--hot); }
+
+/* pause */
+.pause { align-items: center; justify-content: center; background: rgba(8,8,10,0.55); }
+.pbox { width: min(760px, 100%); padding: 20px 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.pbox .menu { display: flex; flex-direction: column; gap: 8px; }
+.pbox .menu .btn { text-align: left; }
+.chal { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.chal div { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,0.05); }
+.chal div i { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--mute); display: grid; place-items: center; font-style: normal; font-size: 12px; }
+.chal div.ok i { background: var(--good); border-color: var(--good); color: #0c1a10; }
+.chal div.ok { color: var(--dim); }
+.chal div span { flex: 1; }
+.chal div b { color: var(--gold); font-weight: 600; font-size: 13px; }
+.chal h4 { margin: 0 0 4px; font-family: var(--display); font-size: 18px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hot); }
+
+/* HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-family: var(--display); }
+.hud-tl { position: absolute; left: calc(16px + var(--sl)); top: calc(14px + var(--st)); display: flex; flex-direction: column; gap: 6px; }
+.hud-money { font-weight: 900; font-size: 34px; color: var(--gold); line-height: 1; text-shadow: 0 2px 10px rgba(0,0,0,0.5); }
+.hud-tl .lvl { text-shadow: 0 2px 8px rgba(0,0,0,0.6); font-weight: 700; }
+.hud-tr { position: absolute; right: calc(16px + var(--sr)); top: calc(14px + var(--st)); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+#minimap { width: 168px; height: 168px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); box-shadow: 0 4px 20px rgba(0,0,0,0.4); }
+.hud-map { font-weight: 700; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
+.hud-tokens { font-size: 15px; font-weight: 700; color: var(--gold); text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
+.hud-bl { position: absolute; left: calc(18px + var(--sl)); bottom: calc(16px + var(--sb)); }
+.speed { font-weight: 900; font-style: italic; font-size: 64px; line-height: 0.85; text-shadow: 0 3px 14px rgba(0,0,0,0.5); }
+.speed small { font-size: 18px; font-style: normal; font-weight: 700; color: var(--dim); margin-left: 4px; }
+.hud-bike { font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 700; text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
+.lap { margin-top: 8px; font-size: 18px; font-weight: 700; text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
+.lap span { color: var(--dim); font-size: 14px; margin-left: 8px; }
+.hud-c { position: absolute; left: 50%; top: 16%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; width: 90%; }
+.ramp span { display: inline-block; font-family: var(--body); font-weight: 700; font-size: 15px; padding: 5px 14px; border-radius: 9px; background: var(--glass); border: 1px solid var(--line); }
+.ramp .ok { border-color: var(--good); color: var(--good); }
+.ramp .slow { border-color: var(--hot-2); color: var(--hot-2); }
+.ramp .fast { border-color: var(--bad); color: #ff8a8a; }
+.air { font-weight: 800; font-size: 22px; letter-spacing: 0.08em; text-shadow: 0 2px 10px rgba(0,0,0,0.6); }
+.feed { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.feed div { font-weight: 900; font-style: italic; font-size: 34px; text-transform: uppercase; color: #fff; text-shadow: 0 3px 14px rgba(0,0,0,0.6); animation: pop .35s cubic-bezier(.2,1.6,.4,1); }
+.feed div b { color: var(--gold); margin-left: 8px; font-size: 26px; }
+.feed div.flip { color: var(--hot); font-size: 48px; }
+.summary { font-weight: 900; font-size: 30px; color: var(--gold); text-shadow: 0 3px 14px rgba(0,0,0,0.6); animation: pop .4s cubic-bezier(.2,1.6,.4,1); }
+.summary small { display: block; font-size: 16px; color: #fff; font-weight: 700; letter-spacing: 0.06em; }
+@keyframes pop { from { transform: scale(0.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.combo { font-weight: 800; font-size: 18px; color: var(--hot); text-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+.toasts { position: absolute; left: 50%; bottom: calc(22% + var(--sb)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.toast { font-family: var(--body); font-weight: 600; font-size: 15px; padding: 8px 16px; border-radius: 10px; background: var(--glass); border: 1px solid var(--line); animation: pop .3s ease-out; white-space: nowrap; }
+.toast b { color: var(--gold); }
+.toast.good { border-color: rgba(61,220,132,0.6); }
+.hints { position: absolute; left: 50%; bottom: calc(12px + var(--sb)); transform: translateX(-50%); display: flex; gap: 6px; font-family: var(--body); font-size: 12px; color: var(--dim); flex-wrap: wrap; justify-content: center; max-width: 64%; }
+.hints span { background: rgba(0,0,0,0.45); padding: 3px 8px; border-radius: 6px; }
+.hints span.lock { opacity: 0.45; }
+.crash { position: fixed; inset: 0; display: grid; place-items: center; z-index: 6; pointer-events: none; }
+.crash div { text-align: center; }
+.crash h2 { margin: 0; font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(60px, 10vw, 120px); line-height: 0.9; color: var(--bad); text-shadow: 0 6px 30px rgba(0,0,0,0.6); text-transform: uppercase; }
+.crash p { margin: 6px 0 0; font-size: 18px; font-weight: 600; text-shadow: 0 2px 10px rgba(0,0,0,0.8); }
+.fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 7; transition: opacity .35s; }
+.boundary { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); font-family: var(--body); font-weight: 600; font-size: 16px; background: var(--glass); padding: 8px 16px; border-radius: 10px; }
+
+/* level up */
+.modal { position: fixed; inset: 0; display: grid; place-items: center; z-index: 30; background: rgba(0,0,0,0.5); }
+.modal .box { padding: 26px 30px; text-align: center; max-width: 440px; }
+.modal h2 { margin: 0; font-family: var(--display); font-weight: 900; font-style: italic; font-size: 64px; line-height: 0.9; color: var(--hot); text-transform: uppercase; }
+.modal ul { list-style: none; padding: 0; margin: 14px 0 20px; color: var(--dim); }
+.modal li { margin: 4px 0; }
+.modal li b { color: var(--ink); }
+
+/* loading */
+.loading { align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 40%, #2a1a10 0%, #121316 70%); z-index: 40; gap: 26px; }
+.loadtrack { width: min(360px, 80vw); height: 6px; border-radius: 3px; background: rgba(255,255,255,0.12); overflow: hidden; }
+#loadBar { height: 100%; width: 0; background: linear-gradient(90deg, var(--hot), var(--hot-2)); transition: width .2s; }
+#loadMsg { color: var(--dim); font-size: 14px; }
+
+/* touch */
+#touch { position: fixed; inset: 0; z-index: 8; pointer-events: none; }
+#touch .tbtn { position: absolute; pointer-events: auto; display: grid; place-items: center; font-family: var(--display); font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; background: rgba(15,16,20,0.42); border: 2px solid rgba(255,255,255,0.28); border-radius: 18px; color: #fff; font-size: 16px; touch-action: none; }
+#touch .tbtn.on { background: rgba(255,106,0,0.6); border-color: var(--hot); }
+#touch .steer { width: 84px; height: 84px; bottom: calc(22px + var(--sb)); }
+#touch .steer svg { width: 34px; height: 34px; }
+#touch .tl { left: calc(18px + var(--sl)); }
+#touch .tr { left: calc(116px + var(--sl)); }
+#touch .gas { right: calc(18px + var(--sr)); bottom: calc(22px + var(--sb)); width: 92px; height: 120px; }
+#touch .brake { right: calc(122px + var(--sr)); bottom: calc(22px + var(--sb)); width: 80px; height: 80px; }
+#touch .back { right: calc(18px + var(--sr)); bottom: calc(156px + var(--sb)); width: 92px; height: 68px; font-size: 14px; }
+#touch .fwd { right: calc(122px + var(--sr)); bottom: calc(116px + var(--sb)); width: 80px; height: 56px; font-size: 13px; }
+#touch .trk { width: 64px; height: 42px; font-size: 11px; border-radius: 12px; }
+#touch .sys { width: 44px; height: 44px; border-radius: 12px; top: calc(12px + var(--st)); font-size: 18px; }
+#touch .sys.p { left: 50%; transform: translateX(-50%); }
+#touch .sys.c { left: calc(50% + 52px); transform: translateX(-50%); }
+#touch .tbtn.lock { opacity: 0.35; }
+body.touch .hints, body.touch .desk { display: none; }
+body:not(.touch) .tch { display: none; }
+body.touch .hud-tl { top: calc(14px + var(--st)); }
+body.touch .toasts { bottom: auto; top: calc(30% + var(--st)); }
+body.touch .toast { font-size: 13px; white-space: normal; text-align: center; max-width: 56vw; }
+body.touch #minimap { width: 120px; height: 120px; }
+body.touch .speed { font-size: 44px; }
+body.touch .hud-bl { bottom: auto; top: calc(14px + var(--st)); left: auto; right: calc(150px + var(--sr)); text-align: right; }
+
+@media (max-width: 760px) {
+  .pbox { grid-template-columns: 1fr; max-height: 100%; overflow-y: auto; }
+  .head h2 { font-size: 30px; }
+  .set label { grid-template-columns: 110px 1fr auto; }
+  .title .keys { display: none; }
+  .garage { flex-direction: column; justify-content: flex-end; }
+  .gpanel { max-height: 62%; width: 100%; }
+}
+@media (max-height: 520px) {
+  body.touch #minimap { width: 92px; height: 92px; }
+  body.touch .hud-map { display: none; }
+  .title .tag { margin: 8px 0 12px; }
+  .logo .l1 { font-size: 60px; }
+  .title .keys { display: none; }
+  .gpanel { max-height: 100%; }
+}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="fade" id="fade"></div>
+
+<div id="hud" hidden>
+  <div class="hud-tl">
+    <div class="hud-money" id="hMoney">$0</div>
+    <div class="lvl"><b id="hLvl">LVL 1</b><div class="xpbar"><i id="hXp"></i></div></div>
+    <div class="combo" id="hCombo"></div>
+  </div>
+  <div class="hud-tr">
+    <canvas id="minimap" width="336" height="336"></canvas>
+    <div class="hud-map" id="hMap"></div>
+    <div class="hud-tokens" id="hTokens"></div>
+  </div>
+  <div class="hud-bl">
+    <div class="speed"><span id="hSpeed">0</span><small>KM/H</small></div>
+    <div class="hud-bike" id="hBike"></div>
+    <div class="lap" id="hLap"></div>
+  </div>
+  <div class="hud-c">
+    <div class="ramp" id="hRamp"></div>
+    <div class="air" id="hAir"></div>
+    <div class="feed" id="hFeed"></div>
+    <div id="hSummary"></div>
+  </div>
+  <div class="boundary" id="hBound" hidden>Edge of the valley. Turn back.</div>
+  <div class="toasts" id="toasts"></div>
+  <div class="hints" id="hints"></div>
+</div>
+
+<div class="crash" id="crash" hidden><div><h2>Crashed</h2><p id="crashWhy"></p></div></div>
+
+<div id="touch" hidden>
+  <button class="tbtn steer tl" data-ctl="left" aria-label="Steer left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+  <button class="tbtn steer tr" data-ctl="right" aria-label="Steer right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 4 8 8-8 8"/></svg></button>
+  <button class="tbtn gas" data-ctl="gas">Gas</button>
+  <button class="tbtn brake" data-ctl="brake">Brake</button>
+  <button class="tbtn back" data-ctl="back">Lean back<br>↺ flip</button>
+  <button class="tbtn fwd" data-ctl="fwd">Lean fwd</button>
+  <div id="touchTricks"></div>
+  <button class="tbtn sys p" data-ctl="pause" aria-label="Pause">II</button>
+  <button class="tbtn sys c" data-ctl="camera" aria-label="Camera">👁</button>
+</div>
+
+<section id="scr-loading" class="screen loading">
+  <div class="logo" style="text-align:center"><span class="l1">Hangtime</span><span class="l2">MX</span></div>
+  <div class="loadtrack"><div id="loadBar"></div></div>
+  <div id="loadMsg">Warming up the engine</div>
+</section>
+
+<section id="scr-title" class="screen title" hidden>
+  <div class="top">
+    <div>
+      <div class="logo"><span class="l1">Hangtime</span><span class="l2">MX</span></div>
+      <p class="tag">First-person motocross. Send it off huge jumps, throw backflips and style tricks, stack cash and build your dream bike across five open valleys.</p>
+      <div class="menu">
+        <button class="cta" id="btnRide">Ride</button>
+        <div class="row">
+          <button class="btn" id="btnMaps">Maps</button>
+          <button class="btn" id="btnGarage">Garage</button>
+          <button class="btn" id="btnSettings">Settings</button>
+        </div>
+      </div>
+    </div>
+    <div class="profile glass">
+      <div class="money" id="tMoney">$0</div>
+      <div class="lvl"><b id="tLvl">LVL 1</b><div class="xpbar"><i id="tXp"></i></div></div>
+    </div>
+  </div>
+  <div class="foot">
+    <div class="keys glass desk">
+      <span><kbd>W</kbd> <kbd>S</kbd></span><span>Gas and brake (arrow keys work too)</span>
+      <span><kbd>A</kbd> <kbd>D</kbd></span><span>Steer. In the air: whip the bike sideways</span>
+      <span><kbd>Space</kbd></span><span>Lean back: backflips. On the ground: hold and let go to pop</span>
+      <span><kbd>Shift</kbd></span><span>Lean forward: frontflips and nose down</span>
+      <span><kbd>Q</kbd> <kbd>E</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>X</kbd></span><span>Hold for style tricks in the air. Let go before you land</span>
+      <span><kbd>C</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Esc</kbd></span><span>Camera · respawn · back to track · pause</span>
+    </div>
+    <div class="keys glass tch">
+      <span>Left side</span><span>Steer left and right</span>
+      <span>Gas · Brake</span><span>Right thumb</span>
+      <span>Lean back</span><span>Backflips, and pop off lips on the ground</span>
+      <span>Trick buttons</span><span>Hold in the air, let go before you land</span>
+    </div>
+    <div class="credit">Gamepad: RT gas · LT brake · right stick lean · A B X Y RB tricks</div>
+  </div>
+</section>
+
+<section id="scr-maps" class="screen dark-bg" hidden>
+  <div class="head"><h2><small>Choose a valley</small>Maps</h2><button class="btn" data-back>Back</button></div>
+  <div class="cards" id="mapCards"></div>
+</section>
+
+<section id="scr-garage" class="screen garage" hidden>
+  <div class="gpanel glass">
+    <div class="head"><h2><small>Spend your winnings</small>Garage</h2><button class="btn sm" data-back>Done</button></div>
+    <div class="tabs" id="gTabs">
+      <button data-tab="bikes" class="on">Bikes</button>
+      <button data-tab="upgrades">Upgrades</button>
+      <button data-tab="gear">Gear</button>
+    </div>
+    <div class="glist" id="gList"></div>
+    <div class="gfoot"><div class="money" id="gMoney">$0</div><div class="lvl"><b id="gLvl">LVL 1</b></div></div>
+  </div>
+</section>
+
+<section id="scr-settings" class="screen dark-bg" hidden>
+  <div class="head"><h2><small>Make it yours</small>Settings</h2><button class="btn" data-back>Back</button></div>
+  <div class="set glass">
+    <label>Graphics<div class="seg" id="sQuality"><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button><button data-q="ultra">Ultra</button></div><output></output></label>
+    <label>Camera<div class="seg" id="sCam"><button data-c="fp">First person</button><button data-c="tp">Behind</button></div><output></output></label>
+    <label>Field of view<input type="range" id="sFov" min="65" max="105" step="1"><output id="oFov"></output></label>
+    <label>Landing assist<input type="range" id="sAssist" min="0" max="1" step="0.05"><output id="oAssist"></output></label>
+    <label>Volume<input type="range" id="sVol" min="0" max="1" step="0.05"><output id="oVol"></output></label>
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span style="color:var(--dim);font-size:13px;align-self:center">Progress is saved in this browser.</span><button class="btn sm" id="sReset">Reset progress</button></div>
+  </div>
+</section>
+
+<section id="scr-pause" class="screen pause" hidden>
+  <div class="pbox glass">
+    <div>
+      <div class="head" style="margin-bottom:10px"><h2><small id="pMap"></small>Paused</h2></div>
+      <div class="menu">
+        <button class="cta" id="pResume">Resume</button>
+        <button class="btn" id="pTrack">Back to the track</button>
+        <button class="btn" id="pStart">Start line</button>
+        <button class="btn" id="pGarage">Garage</button>
+        <button class="btn" id="pMaps">Change map</button>
+        <button class="btn" id="pSettings">Settings</button>
+        <button class="btn" id="pQuit">Main menu</button>
+      </div>
+    </div>
+    <div class="chal" id="pChal"></div>
+  </div>
+</section>
+
+<div class="modal" id="levelUp" hidden><div class="box glass"><h2 id="luTitle">Level 2</h2><ul id="luList"></ul><button class="cta" id="luOk">Let's go</button></div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="js/main.js?v=1"></script>
+</body>
+</html>
