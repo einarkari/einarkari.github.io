@@ -102,7 +102,7 @@
     let html = '';
     let n = 0;
     GROUPS.forEach(({ key, id, side }) => {
-      const list = inGroup(key).filter((p) => p.img).slice(0, 3);
+      const list = inGroup(key).filter((p) => p.img && p.fan !== false).slice(0, 3);
       const m = list.length;
       list.forEach((p, i) => {
         const k = i - (m - 1) / 2;
