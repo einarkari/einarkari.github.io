@@ -93,7 +93,7 @@ export class Career {
       gear: { helmet: 'h-white', kit: 'k-black', gloves: 'g-grey', boots: 'b-black', goggles: 'o-clear' },
       best: {}, done: {}, tokens: {}, lastMap: 'clay',
       stats: { jumps: 0, flips: 0, bestAir: 0, bestDist: 0, bestScore: 0 },
-      settings: { quality: null, fov: 82, assist: 0.6, volume: 0.8, camera: 'fp', sens: 1 },
+      settings: { quality: null, fov: 82, assist: 0.6, volume: 0.8, camera: 'fp', sens: 1, hour: null, weather: 'clear', clock: false },
       seenHelp: false,
     };
   }

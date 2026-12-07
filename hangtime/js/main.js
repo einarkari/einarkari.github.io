@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { MAPS } from './maps.js';
 import { Terrain, makeDetailTexture, makeTerrainMaterial, PLAY, HALF } from './terrain.js';
 import { World } from './world.js';
+import { Atmosphere, WEATHER } from './atmosphere.js';
 import { BikeModel, Rider, loadRiderModel, POSES, blendPose, clonePose, GRIP_L, GRIP_R, PEG_L, PEG_R } from './models.js';
 import { BikePhysics } from './bike.js';
 import { Dust, GradeShader } from './fx.js';
@@ -113,6 +114,11 @@ function buildBike() {
   const mk = (parent, p) => { const o = new THREE.Object3D(); o.position.copy(p); parent.add(o); return o; };
   bike.grips = [mk(bike.steer, GRIP_L.clone().sub(bike.steer.position)), mk(bike.steer, GRIP_R.clone().sub(bike.steer.position))];
   bike.pegs = [mk(bike.body, PEG_L), mk(bike.body, PEG_R)];
+  // headlight for dusk and night riding
+  const hl = new THREE.SpotLight('#fff1dc', 0, 120, 0.72, 0.85, 1.4);
+  hl.position.set(0, 1.0, 0.85); hl.target.position.set(0, -0.6, 16);
+  bike.body.add(hl, hl.target); bike.headlight = hl;
+  if (G.atmo) applyAtmosphere();
   scene.add(bike.root);
   G.bike = bike;
   sound.setBike(spec.sound, spec.pitch);
@@ -133,6 +139,7 @@ async function loadMap(id) {
   progress(0.02, 'Loading ' + map.name);
   G.loading = true;
   await new Promise(r => setTimeout(r, 30));
+  if (G.atmo) { G.atmo.dispose(); G.atmo = null; }
   if (G.world) { G.world.dispose(); G.world = null; }
   if (G.terrain) { scene.remove(G.terrain.group); G.terrain.dispose(); }
   if (G.dust) { G.dust.dispose(); G.dust = null; }
@@ -142,6 +149,7 @@ async function loadMap(id) {
   await new Promise(r => setTimeout(r, 0));
   const mat = makeTerrainMaterial(map.colors, detailTex, renderer.capabilities.getMaxAnisotropy(), photoTex);
   scene.add(terrain.buildMeshes(mat, Q));
+  G.terrainMat = mat;
   G.world = new World(scene, renderer, terrain, map, Q);
   progress(0.9, 'Polishing the bike');
   await new Promise(r => setTimeout(r, 0));
@@ -150,6 +158,8 @@ async function loadMap(id) {
   G.dust = new Dust(scene, new THREE.Color(map.colors.dirtB).lerp(new THREE.Color('#e8dccb'), 0.35));
   G.dust.setFog(scene.fog);
   renderer.toneMappingExposure = map.sky.exposure;
+  G.atmo = new Atmosphere(scene, renderer, G.world, map, Q);
+  applyAtmosphere();
   G.minimap = terrain.minimap(map.colors);
   // lap target from the track length
   const target = Math.ceil(terrain.track.len / map.track.avg / 5) * 5;
@@ -340,6 +350,7 @@ function openSettings() {
   $('sFov').value = S.fov; $('oFov').textContent = S.fov + '°';
   $('sAssist').value = S.assist; $('oAssist').textContent = S.assist < 0.05 ? 'Off' : Math.round(S.assist * 100) + '%';
   $('sVol').value = S.volume; $('oVol').textContent = Math.round(S.volume * 100) + '%';
+  renderAtmoUI();
 }
 $('sQuality').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.dataset.q === S.quality) return;
@@ -354,6 +365,25 @@ $('sCam').addEventListener('click', e => { const b = e.target.closest('button');
 $('sFov').addEventListener('input', e => { S.fov = +e.target.value; $('oFov').textContent = S.fov + '°'; career.save(); });
 $('sAssist').addEventListener('input', e => { S.assist = +e.target.value; $('oAssist').textContent = S.assist < 0.05 ? 'Off' : Math.round(S.assist * 100) + '%'; career.save(); });
 $('sVol').addEventListener('input', e => { S.volume = +e.target.value; sound.setVolume(S.volume); $('oVol').textContent = Math.round(S.volume * 100) + '%'; career.save(); });
+// ---- weather and time of day
+function fmtHour(h) { const hh = Math.floor(h), mm = Math.round((h - hh) * 60); return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'); }
+function applyAtmosphere() {
+  if (!G.atmo) return;
+  G.atmo.set(S.hour ?? null, S.weather || 'clear');
+  if (G.terrainMat) G.terrainMat.userData.uniforms.uWet.value = G.atmo.wet;
+  sound.rain(G.atmo.W.rain);
+  if (G.bike && G.bike.headlight) G.bike.headlight.intensity = G.atmo.day < 0.6 ? 70 * (1 - G.atmo.day / 0.6) : 0;
+  G.dustAmt = 1 - G.atmo.wet * 0.75;
+}
+function renderAtmoUI() {
+  $('sWeather').innerHTML = WEATHER.map(w => `<button data-w="${w.id}" class="${(S.weather || 'clear') === w.id ? 'on' : ''}">${w.name}</button>`).join('');
+  $('sHour').value = S.hour ?? 12; $('oHour').textContent = S.hour == null ? "Map's own" : fmtHour(S.hour);
+  $('sClock').textContent = 'Clock: ' + (S.clock ? 'running' : 'off');
+}
+$('sWeather').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.weather = b.dataset.w; career.save(); applyAtmosphere(); renderAtmoUI(); });
+$('sHour').addEventListener('input', e => { S.hour = +e.target.value; $('oHour').textContent = fmtHour(S.hour); career.save(); applyAtmosphere(); });
+$('sHourMap').addEventListener('click', () => { S.hour = null; career.save(); applyAtmosphere(); renderAtmoUI(); });
+$('sClock').addEventListener('click', () => { S.clock = !S.clock; if (S.clock && S.hour == null) S.hour = 12; career.save(); applyAtmosphere(); renderAtmoUI(); });
 $('sReset').addEventListener('click', async () => {
   if (!confirm('Reset all money, bikes, gear and level? This cannot be undone.')) return;
   career.reset(); Object.assign(S, career.data.settings);
@@ -738,7 +768,7 @@ function emitDust(dt, inp) {
   }
   const sp = Math.abs(ph.spd);
   const dirt = G.terrain.dirtAt(ph.pos.x, ph.pos.z);
-  const rate = (sp > 2 ? (inp.throttle * 40 + sp * 1.6) : 0) * (0.25 + dirt * 0.75);
+  const rate = (sp > 2 ? (inp.throttle * 40 + sp * 1.6) : 0) * (0.25 + dirt * 0.75) * (G.dustAmt ?? 1); // wet ground throws far less dust
   G.dustAcc = (G.dustAcc || 0) + rate * dt;
   const fx = Math.sin(ph.yaw), fz = Math.cos(ph.yaw);
   while (G.dustAcc > 1) {
@@ -864,6 +894,13 @@ function frame(now) {
   else menuCamera(dt);
   G.terrain.update(camera.position.x, camera.position.z);
   G.world.update(dt, ph.pos);
+  if (G.atmo) {
+    // with the clock running, one game hour passes every real minute
+    if (S.clock && S.hour != null && G.state === 'ride') { S.hour = (S.hour + dt / 60) % 24; G.clockT = (G.clockT || 0) + dt; if (G.clockT > 2) { G.clockT = 0; applyAtmosphere(); } }
+    const a = G.atmo.update(dt, camera.position);
+    if (a.bolt) sound.thunder(0.6 + Math.random() * 2.5);
+    gradePass.uniforms.uFlash.value = a.flash * 0.25;
+  }
   G.dust.update(dt);
   if (riding) { updateHud(dt); G.rideT = (G.rideT || 0) + dt; $('hints').style.opacity = G.rideT < 14 || input.keys.has('KeyH') ? 1 : 0; }
   // engine sound
@@ -903,7 +940,7 @@ function frame(now) {
   }
 })();
 window.__hangtime = {
-  G, career, camera, renderer, scene, sound, setState, loadMap, passes: () => ({ composer, bloomPass, gradePass }),
+  G, career, camera, renderer, scene, sound, setState, loadMap, applyAtmosphere, passes: () => ({ composer, bloomPass, gradePass }),
   // test hook: run the physics for a while with fixed inputs
   simulate(secs, inp = {}) {
     const base = { steer: 0, throttle: 0, brake: 0, leanBack: false, leanFwd: false, leanAxis: 0, tricks: {} };

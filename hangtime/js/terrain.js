@@ -587,7 +587,7 @@ export function makeTerrainMaterial(colors, detail, anisotropy = 8, photo = null
     uDirtA: { value: new THREE.Color(colors.dirtA) }, uDirtB: { value: new THREE.Color(colors.dirtB) },
     uRock: { value: new THREE.Color(colors.rock) }, uRockAmt: { value: colors.rockAmt },
     uSnowH: { value: colors.snowH }, uDry: { value: colors.dry },
-    uPDirt: { value: photo && photo.dirt }, uPGrass: { value: photo && photo.grass }, uPRock: { value: photo && photo.rock },
+    uWet: { value: 0 }, uPDirt: { value: photo && photo.dirt }, uPGrass: { value: photo && photo.grass }, uPRock: { value: photo && photo.rock },
   };
   mat.userData.uniforms = U;
   mat.onBeforeCompile = sh => {
@@ -598,7 +598,7 @@ export function makeTerrainMaterial(colors, detail, anisotropy = 8, photo = null
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvDirt = dirt;\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNor = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform sampler2D uDetail; uniform sampler2D uPDirt, uPGrass, uPRock; uniform vec3 uGrassA, uGrassB, uDirtA, uDirtB, uRock; uniform float uRockAmt, uSnowH, uDry;
+uniform sampler2D uDetail; uniform sampler2D uPDirt, uPGrass, uPRock; uniform float uWet; uniform vec3 uGrassA, uGrassB, uDirtA, uDirtB, uRock; uniform float uRockAmt, uSnowH, uDry;
 varying float vDirt; varying vec3 vWPos; varying vec3 vWNor;
 float tBump; float tRough;
 vec3 tPerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection) {
@@ -659,7 +659,14 @@ tBump = mix(tBump, lr * 0.5, rockA);
 tBump = mix(d1.a * 0.7 + d0.a * 0.3, d1.b * 0.65 + d0.b * 0.35, dAmt);
 tBump = mix(tBump, d1.b, rockA);
 #endif
-tRough = mix(mix(0.93, 0.97, dAmt), 0.8, rockA * 0.5 + snow * 0.4);`)
+tRough = mix(mix(0.93, 0.97, dAmt), 0.8, rockA * 0.5 + snow * 0.4);
+// rain: everything darkens and turns glossy, and standing water collects in flat dirt
+float wetD = uWet * mix(0.55, 1.0, dAmt) * (1.0 - snow);
+float puddle = uWet * dAmt * smoothstep(0.58, 0.72, d2.b + (d1.r - 0.5) * 0.35) * (1.0 - smoothstep(0.04, 0.12, slope));
+diffuseColor.rgb *= 1.0 - wetD * 0.4 - puddle * 0.3;
+tRough = mix(tRough, 0.4, wetD * 0.75);
+tRough = mix(tRough, 0.04, puddle);
+tBump *= 1.0 - puddle;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 float bfade = 1.0 - smoothstep(25.0, 90.0, length(vViewPosition));

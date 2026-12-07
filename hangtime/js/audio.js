@@ -116,6 +116,32 @@ export class Sound {
     this.dirtG.gain.setTargetAtTime(active && !airborne ? Math.min(0.25, speed * 0.012) * (0.5 + onDirt * 0.5) : 0, t, 0.08);
   }
 
+  /** steady rain hiss (0..1) */
+  rain(v) {
+    if (!this.ctx) return;
+    if (!this.rainG) {
+      const ctx = this.ctx, nb = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), d = nb.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource(); src.buffer = nb; src.loop = true;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
+      this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
+      src.connect(hp); hp.connect(lp); lp.connect(this.rainG); this.rainG.connect(this.out); src.start();
+    }
+    this.rainG.gain.setTargetAtTime(v * 0.16, this.ctx.currentTime, 0.5);
+  }
+  /** distant thunder: a low rolling rumble */
+  thunder(delay = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime + delay, len = 3.5;
+    const nb = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = nb.getChannelData(0);
+    let b = 0; for (let i = 0; i < d.length; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.15; d[i] = b; }
+    const src = ctx.createBufferSource(); src.buffer = nb;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.08); g.gain.exponentialRampToValueAtTime(0.4, t + 0.8); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    src.connect(lp); lp.connect(g); g.connect(this.out); src.start(t); src.stop(t + len);
+  }
+
   /** 0..1 how hard the tyres are skidding */
   skid(v) { if (this.skidG) this.skidG.gain.setTargetAtTime(Math.min(0.35, v * 0.35), this.ctx.currentTime, 0.05); }
 

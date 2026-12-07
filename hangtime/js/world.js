@@ -72,6 +72,7 @@ export class World {
     this.sun = sun;
     const hemi = new THREE.HemisphereLight(s.hemiSky, s.hemiGround, s.hemiI);
     this.group.add(hemi);
+    this.hemi = hemi;
   }
 
   /** keep the shadow box centred on the rider (snapped to texels so shadows don't crawl) */
