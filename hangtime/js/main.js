@@ -8,7 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { MAPS } from './maps.js';
 import { Terrain, makeDetailTexture, makeTerrainMaterial, PLAY, HALF } from './terrain.js';
 import { World } from './world.js';
-import { BikeModel, Rider, POSES, blendPose, clonePose, GRIP_L, GRIP_R, PEG_L, PEG_R } from './models.js';
+import { BikeModel, Rider, loadRiderModel, POSES, blendPose, clonePose, GRIP_L, GRIP_R, PEG_L, PEG_R } from './models.js';
 import { BikePhysics } from './bike.js';
 import { Dust, GradeShader } from './fx.js';
 import { Sound } from './audio.js';
@@ -80,6 +80,15 @@ buildComposer();
 addEventListener('resize', onResize);
 
 const detailTex = makeDetailTexture(7);
+// photographed ground textures (generated, made tileable); the terrain shader blends them per map
+const photoTex = (() => {
+  const L = new THREE.TextureLoader(), o = {};
+  for (const n of ['dirt', 'grass', 'rock']) {
+    const t = L.load(new URL(`../tex/${n}.jpg`, import.meta.url).href);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; o[n] = t;
+  }
+  return o;
+})();
 
 // ------------------------------------------------------------------ game state
 const G = {
@@ -131,7 +140,7 @@ async function loadMap(id) {
   await terrain.generate(progress);
   progress(0.75, 'Planting trees');
   await new Promise(r => setTimeout(r, 0));
-  const mat = makeTerrainMaterial(map.colors, detailTex, renderer.capabilities.getMaxAnisotropy());
+  const mat = makeTerrainMaterial(map.colors, detailTex, renderer.capabilities.getMaxAnisotropy(), photoTex);
   scene.add(terrain.buildMeshes(mat, Q));
   G.world = new World(scene, renderer, terrain, map, Q);
   progress(0.9, 'Polishing the bike');
@@ -881,6 +890,8 @@ function frame(now) {
 // ------------------------------------------------------------------ boot
 (async function boot() {
   try {
+    $('loadMsg') && ($('loadMsg').textContent = 'Loading rider…');
+    await loadRiderModel(new URL('../models/rider.glb', import.meta.url).href);
     await loadMap(career.data.lastMap && MAPS.find(m => m.id === career.data.lastMap && m.level <= career.level) ? career.data.lastMap : 'clay');
     applyGoggles();
     onResize();

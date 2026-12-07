@@ -577,8 +577,9 @@ export function makeDetailTexture(seed = 1) {
   return tex;
 }
 
-export function makeTerrainMaterial(colors, detail, anisotropy = 8) {
+export function makeTerrainMaterial(colors, detail, anisotropy = 8, photo = null) {
   detail.anisotropy = anisotropy;
+  if (photo) for (const t of Object.values(photo)) t.anisotropy = anisotropy;
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   const U = {
     uDetail: { value: detail },
@@ -586,16 +587,18 @@ export function makeTerrainMaterial(colors, detail, anisotropy = 8) {
     uDirtA: { value: new THREE.Color(colors.dirtA) }, uDirtB: { value: new THREE.Color(colors.dirtB) },
     uRock: { value: new THREE.Color(colors.rock) }, uRockAmt: { value: colors.rockAmt },
     uSnowH: { value: colors.snowH }, uDry: { value: colors.dry },
+    uPDirt: { value: photo && photo.dirt }, uPGrass: { value: photo && photo.grass }, uPRock: { value: photo && photo.rock },
   };
   mat.userData.uniforms = U;
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
+    if (photo) sh.fragmentShader = '#define PHOTO\n' + sh.fragmentShader;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float dirt;\nvarying float vDirt;\nvarying vec3 vWPos;\nvarying vec3 vWNor;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvDirt = dirt;\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNor = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform sampler2D uDetail; uniform vec3 uGrassA, uGrassB, uDirtA, uDirtB, uRock; uniform float uRockAmt, uSnowH, uDry;
+uniform sampler2D uDetail; uniform sampler2D uPDirt, uPGrass, uPRock; uniform vec3 uGrassA, uGrassB, uDirtA, uDirtB, uRock; uniform float uRockAmt, uSnowH, uDry;
 varying float vDirt; varying vec3 vWPos; varying vec3 vWNor;
 float tBump; float tRough;
 vec3 tPerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection) {
@@ -615,19 +618,47 @@ float macro = clamp(d3.r * 1.3 - 0.15 + (d2.g - 0.5) * 0.6, 0.0, 1.0);
 float dAmt = vDirt + smoothstep(0.3, 0.55, slope + (d2.b - 0.5) * 0.25) * 0.8;
 dAmt = smoothstep(0.32, 0.68, dAmt + (d1.g - 0.5) * 0.35 + (d0.b - 0.5) * 0.15);
 vec3 grass = mix(uGrassA, uGrassB, clamp(macro * 0.8 + uDry * 0.35 * d2.r, 0.0, 1.0));
+#ifdef PHOTO
+// photographed ground, sampled at two scales (one rotated) so the repeat doesn't show, then
+// normalised by its average colour so each map keeps its own palette
+vec2 pa = vWPos.xz * 0.2;
+vec2 pb = mat2(0.8, -0.6, 0.6, 0.8) * vWPos.xz * 0.057 + vec2(0.37, 0.11);
+float pm = 0.3 + 0.4 * d2.g;
+vec3 pg = mix(texture2D(uPGrass, pa * 1.25).rgb, texture2D(uPGrass, pb * 1.5).rgb, pm) / vec3(0.1367, 0.2366, 0.0259);
+vec3 pd = mix(texture2D(uPDirt, pa).rgb, texture2D(uPDirt, pb).rgb, pm) / vec3(0.2321, 0.1149, 0.0583);
+vec3 pr = mix(texture2D(uPRock, pa * 0.55).rgb, texture2D(uPRock, pb * 0.8).rgb, 0.4) / vec3(0.2186, 0.1872, 0.1519);
+float lg = dot(pg, vec3(0.2126, 0.7152, 0.0722) * vec3(0.1367, 0.2366, 0.0259)) / 0.1904;
+float ld = dot(pd, vec3(0.2126, 0.7152, 0.0722) * vec3(0.2321, 0.1149, 0.0583)) / 0.1358;
+float lr = dot(pr, vec3(0.2126, 0.7152, 0.0722) * vec3(0.2186, 0.1872, 0.1519)) / 0.1913;
+grass *= mix(vec3(lg), pg, 0.35) * (0.9 + 0.2 * d0.g);
+#else
 grass *= 0.62 + 0.75 * d1.g * (0.7 + 0.6 * d0.g);
+#endif
 vec3 dirtc = mix(uDirtA, uDirtB, clamp(d2.r * 1.2 - 0.1 + (d3.g - 0.5) * 0.5, 0.0, 1.0));
+#ifdef PHOTO
+dirtc *= mix(vec3(ld), pd, 0.3) * (0.92 + 0.16 * d1.r);
+#else
 dirtc *= 0.72 + 0.55 * d1.r * (0.75 + 0.5 * d0.r);
+#endif
 // tyre-packed darker groove in the middle of the dirt
 dirtc *= 1.0 - 0.12 * smoothstep(0.9, 1.0, vDirt);
 vec3 col = mix(grass, dirtc, dAmt);
 float rockA = smoothstep(0.52, 0.75, slope + (d2.b - 0.5) * 0.3) * uRockAmt;
+#ifdef PHOTO
+col = mix(col, uRock * mix(vec3(lr), pr, 0.4) * (0.85 + 0.3 * d2.r), rockA);
+#else
 col = mix(col, uRock * (0.65 + 0.6 * d1.b) * (0.8 + 0.4 * d2.r), rockA);
+#endif
 float snow = smoothstep(uSnowH, uSnowH + 18.0, vWPos.y + (d2.r - 0.5) * 30.0) * (1.0 - smoothstep(0.35, 0.6, slope));
 col = mix(col, vec3(0.93, 0.95, 0.99) * (0.92 + 0.08 * d1.r), snow);
 diffuseColor.rgb *= col;
+#ifdef PHOTO
+tBump = mix(lg * 0.45, ld * 0.55, dAmt);
+tBump = mix(tBump, lr * 0.5, rockA);
+#else
 tBump = mix(d1.a * 0.7 + d0.a * 0.3, d1.b * 0.65 + d0.b * 0.35, dAmt);
 tBump = mix(tBump, d1.b, rockA);
+#endif
 tRough = mix(mix(0.93, 0.97, dAmt), 0.8, rockA * 0.5 + snow * 0.4);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>

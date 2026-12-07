@@ -3,6 +3,7 @@
 // boots stay on the grips and pegs, or fly off them during tricks.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { lerp, clamp } from './noise.js';
 
 export const WHEELBASE = 1.48;
@@ -291,6 +292,17 @@ export class BikeModel {
 // ------------------------------------------------------------------ rider
 const UP = new THREE.Vector3(0, 1, 0);
 
+// A rigged, photo-textured rider (made from a generated photo with image-to-3D and auto-rigging).
+// When it loads, the rider uses it and drives its skeleton from the same poses as before;
+// if it fails to load, the simple built-in rider is used instead.
+let RIDER_GLTF = null;
+export async function loadRiderModel(url) {
+  try { RIDER_GLTF = await new GLTFLoader().loadAsync(url); } catch (e) { console.warn('rider model failed to load, using the simple rider', e); }
+}
+const _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const _v0 = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const linLum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
 export class Rider {
   constructor(gear) {
     this.root = new THREE.Group();
@@ -327,8 +339,60 @@ export class Rider {
     this.legs = [0, 1].map(() => ({ up: limb(0.075, 0.33, M.pants), lo: limb(0.062, 0.3, M.pants), knee: new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), M.knee), foot: this._boot() }));
     for (const a of this.arms) { a.sh.castShadow = a.el.castShadow = true; this.root.add(a.up, a.lo, a.hand, a.sh, a.el); }
     for (const l of this.legs) this.root.add(l.up, l.lo, l.knee, l.foot);
-    this.setGear(gear);
     this.fp = false;
+    if (RIDER_GLTF) this._initReal(RIDER_GLTF.scene);
+    this.setGear(gear);
+  }
+
+  _initReal(model) {
+    this.real = model;
+    this.root.add(model);
+    model.updateMatrixWorld(true);
+    const B = {};
+    model.traverse(o => {
+      if (o.isBone) B[o.name] = o;
+      if (o.isSkinnedMesh) { this.realMesh = o; o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; }
+    });
+    this.B = B;
+    // rest pose in rider space: each bone's orientation and the direction to its child joint
+    const R = this.rest = {};
+    for (const n in B) R[n] = { q: B[n].getWorldQuaternion(new THREE.Quaternion()), p: B[n].getWorldPosition(new THREE.Vector3()), lq: B[n].quaternion.clone() };
+    const link = (a, b) => { const d = R[b].p.clone().sub(R[a].p); R[a].len = d.length(); R[a].dir = d.normalize(); };
+    [['Hips', 'Spine02'], ['Spine02', 'Spine01'], ['Spine01', 'Spine'], ['Spine', 'neck'], ['neck', 'Head'], ['Head', 'head_end']].forEach(([a, b]) => link(a, b));
+    for (const L of ['Left', 'Right']) { link(L + 'Arm', L + 'ForeArm'); link(L + 'ForeArm', L + 'Hand'); link(L + 'UpLeg', L + 'Leg'); link(L + 'Leg', L + 'Foot'); link(L + 'Foot', L + 'ToeBase'); }
+    // the glove model's fingers bend, so the scanned hands fold away into the wrists
+    B.LeftHand.scale.setScalar(0.05); B.RightHand.scale.setScalar(0.05);
+    // and the articulated gloves are sized to the scanned sleeves
+    for (const a of this.arms) { a.hand.scale.setScalar(1.18); a.hand.wrist.multiplyScalar(1.18); }
+    // the simple body is no longer drawn; only its articulated gloves stay
+    this.torso.visible = this.head.visible = false;
+    for (const a of this.arms) a.up.visible = a.lo.visible = a.sh.visible = a.el.visible = false;
+    for (const l of this.legs) l.up.visible = l.lo.visible = l.knee.visible = l.foot.visible = false;
+    // recolour the orange of the scanned kit and helmet to the gear picked in the shop
+    const mat = this.realMesh.material;
+    mat.roughness = 1; mat.envMapIntensity = 0.9;
+    const geo = this.realMesh.geometry; geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    this.recolor = { uKit: { value: new THREE.Color() }, uHelmet: { value: new THREE.Color() }, uY0: { value: bb.min.y }, uY1: { value: bb.max.y } };
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, this.recolor);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vRestY;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestY = position.y;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vRestY; uniform vec3 uKit, uHelmet; uniform float uY0, uY1;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+{
+  vec3 c = diffuseColor.rgb;
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  float sat = (mx - mn) / max(mx, 1e-4);
+  // orange: red well above green, green above blue
+  float orange = smoothstep(0.35, 0.6, sat) * smoothstep(0.08, 0.25, c.r - c.g) * step(c.b, c.g + 0.02);
+  float h = (vRestY - uY0) / (uY1 - uY0);
+  vec3 target = mix(uKit, uHelmet, smoothstep(0.79, 0.82, h));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb = mix(c, target * (l / 0.313), orange);
+}`);
+    };
+    mat.needsUpdate = true;
   }
   /**
    * A gloved hand with a thumb and four fingers, each finger bending at three knuckles.
@@ -390,6 +454,7 @@ export class Rider {
 
   setGear({ helmet, kit, gloves, boots, goggles }) {
     const M = this.mats;
+    if (this.recolor) { this.recolor.uKit.value.set(kit.c1); this.recolor.uHelmet.value.set(helmet.c1); }
     M.helmet.color.set(helmet.c1); M.helmet2.color.set(helmet.c2);
     M.jersey.color.set(kit.c1); M.jersey2.color.set(kit.c2); M.pants.color.set(kit.c1).lerp(new THREE.Color(kit.c2), 0.35);
     M.glove.color.set(gloves.c1); M.glove2.color.set(gloves.c2);
@@ -400,6 +465,11 @@ export class Rider {
   /** hide the head and chest when the camera sits inside them */
   setFirstPerson(on) {
     this.fp = on;
+    if (this.real) {
+      // fold the head away so the camera isn't inside the helmet
+      this.B.Head.scale.setScalar(on ? 0.01 : 1);
+      return;
+    }
     this.head.visible = !on;
     this.torso.visible = !on;
     for (const a of this.arms) a.sh.visible = !on;
@@ -409,7 +479,59 @@ export class Rider {
    * Place every limb from a pose (bike-local points):
    * { hip, chest, head, hands:[L,R], feet:[L,R] }
    */
+  /** turn a bone so it points along dir (rider space), with the least twist away from its rest pose */
+  _aim(name, dir) {
+    const b = this.B[name], r = this.rest[name];
+    _q1.setFromUnitVectors(r.dir, _v0.copy(dir).normalize());
+    _q2.copy(this._rootQ).multiply(_q1).multiply(r.q);
+    b.parent.getWorldQuaternion(_q3).invert();
+    b.quaternion.copy(_q3).multiply(_q2);
+    b.updateMatrixWorld(true);
+  }
+  _jp(name, out) { return this.root.worldToLocal(this.B[name].getWorldPosition(out)); }
+
+  _poseReal(P) {
+    const B = this.B, R = this.rest, root = this.root;
+    root.updateWorldMatrix(true, false);
+    this._rootQ = root.getWorldQuaternion(this._rootQ || new THREE.Quaternion());
+    // pelvis on the seat, spine along the torso, head up and looking ahead
+    const hips = B.Hips;
+    _v1.copy(P.hip).add(_v2.set(0, 0.06, 0));
+    root.localToWorld(_v1); hips.parent.worldToLocal(_v1); hips.position.copy(_v1);
+    const torso = _v1.copy(P.chest).sub(P.hip).normalize();
+    this._aim('Hips', _v2.copy(torso).add(UP).normalize());
+    this._aim('Spine02', torso); this._aim('Spine01', torso); this._aim('Spine', torso);
+    const neck = _v2.copy(P.head).sub(P.chest).normalize().add(UP).normalize();
+    this._aim('neck', neck);
+    this._aim('Head', _v2.set(0, 1, 0.12).add(_v0.copy(P.head).sub(P.chest).multiplyScalar(0.8)).normalize());
+    for (let i = 0; i < 2; i++) {
+      const s = i === 0 ? 1 : -1, L = s > 0 ? 'Left' : 'Right';
+      // arm: shoulder to wrist, the glove gripping where the pose puts the hand
+      const a = this.arms[i], H = P.hands[i];
+      const sh = this._jp(L + 'Arm', new THREE.Vector3());
+      const pole = _v2.set(s * 0.9, 0.12, -0.4);
+      let target = H, elbow;
+      for (let it = 0; it < 2; it++) {
+        elbow = ik(sh, target, R[L + 'Arm'].len, R[L + 'ForeArm'].len, pole);
+        handBasis(a.hand, H.clone().sub(elbow).normalize(), (this.open || 0) < 0.5);
+        target = a.hand.wrist.clone().applyQuaternion(a.hand.quaternion).add(H);
+      }
+      this._aim(L + 'Arm', elbow.clone().sub(sh));
+      this._aim(L + 'ForeArm', target.clone().sub(elbow));
+      a.hand.position.copy(H);
+      this._curl(a.hand, this.open || 0);
+      // leg: hip to ankle, the ball of the foot on the peg
+      const hp = this._jp(L + 'UpLeg', new THREE.Vector3());
+      const ankle = P.feet[i].clone().add(_v1.set(0, 0.1, -0.085));
+      const knee = ik(hp, ankle, R[L + 'UpLeg'].len, R[L + 'Leg'].len, _v2.set(s * 0.35, 0.15, 1));
+      this._aim(L + 'UpLeg', knee.clone().sub(hp));
+      this._aim(L + 'Leg', ankle.clone().sub(knee));
+      this._aim(L + 'Foot', R[L + 'Foot'].dir);
+    }
+  }
+
   pose(P) {
+    if (this.real) { this._poseReal(P); return; }
     // torso: capsule from hips to chest
     const mid = P.hip.clone().add(P.chest).multiplyScalar(0.5);
     this.torso.position.copy(mid);
