@@ -2,18 +2,21 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js?v=3';
+import { clamp, lerp, damp } from './util.js?v=4';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
 const m4 = new THREE.Matrix4();
 
+/** set lite = true before building riders on low-power devices */
+export const SKIER_OPTS = { lite: false };
+
 export const DEFAULT_LOOK = {
   skin: '#c98d68',
-  jacket: { color: '#2b8c8a', color2: '#16191f', style: 'puffy' },
-  pants: { color: '#2a3140', style: 'baggy' },
+  jacket: { color: '#2f2d2b', color2: '#191817', style: 'shell' },
+  pants: { color: '#c4511f', style: 'baggy' },
   helmet: { color: '#1c1e22', style: 'helmet' },
-  goggles: { frame: '#e9ecef', lens: 'silver' },
+  goggles: { frame: '#16181c', lens: 'blue' },
   gloves: { color: '#15171b' },
   skis: { top: '#e8402e', base: '#16181c', accent: '#ffffff', pattern: 'stripe', label: 'FÖNN' },
   poles: { color: '#b9c0c9' },
@@ -178,8 +181,8 @@ function geos() {
       const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return g;
     })(),
     shell: (() => {
-      const pts = [[0.0005, -0.03], [0.15, -0.04], [0.188, -0.11], [0.185, -0.05], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
-      const g = lathe(pts, 28); g.scale(1.1, 1, 0.78); return g;
+      const pts = [[0.0005, -0.03], [0.15, -0.045], [0.192, -0.1], [0.19, -0.05], [0.178, 0.06], [0.172, 0.14], [0.18, 0.25], [0.196, 0.37], [0.197, 0.46], [0.176, 0.545], [0.13, 0.605], [0.08, 0.635], [0.0005, 0.645]];
+      const g = lathe(pts, 32); g.scale(1.1, 1, 0.8); return g;
     })(),
     band: (() => { const g = new THREE.CylinderGeometry(0.204, 0.202, 0.12, 28, 1, true); g.scale(1.12, 1, 0.8); return g; })(),
     collar: lathe([[0.09, 0], [0.098, 0.03], [0.096, 0.1], [0.088, 0.15], [0.07, 0.152], [0.07, 0.01]], 22),
@@ -207,13 +210,13 @@ function geos() {
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
-    shoulder: (() => { const g = new THREE.SphereGeometry(0.082, 18, 12); g.scale(1, 0.9, 1.05); return g; })(),
+    shoulder: (() => { const g = new THREE.SphereGeometry(0.07, 18, 12); g.scale(1, 0.82, 1); return g; })(),
     pantCuff: lathe([[0.075, 0.12], [0.088, 0.06], [0.1, 0.0], [0.094, -0.01], [0.07, 0.02]], 20),
     thumb: (() => { const g = new THREE.CapsuleGeometry(0.016, 0.04, 4, 8); g.rotateZ(0.6); g.translate(0.035, 0.03, 0.02); return g; })(),
     vent: new THREE.BoxGeometry(0.012, 0.006, 0.09),
     patch: new THREE.PlaneGeometry(0.06, 0.035),
     hood: (() => { const g = new THREE.SphereGeometry(0.13, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); g.scale(1.05, 0.62, 0.78); g.rotateX(-0.5); return g; })(),
-    gaiter: (() => { const g = new THREE.CylinderGeometry(0.097, 0.086, 0.15, 26, 1, true); g.scale(1, 1, 1.08); return g; })(),
+    gaiter: (() => { const g = lathe([[0.094, -0.078], [0.1, -0.05], [0.1, -0.01], [0.094, 0.035], [0.083, 0.07], [0.078, 0.076]], 26); g.scale(1, 1, 1.1); return g; })(),
     bootStrap: new THREE.BoxGeometry(0.128, 0.03, 0.22),
     bootSole: (() => { const g = new THREE.BoxGeometry(0.12, 0.028, 0.33); g.translate(0, 0.014, 0.02); return g; })(),
     basket: (() => { const g = new THREE.CylinderGeometry(0.042, 0.042, 0.008, 14); g.translate(0, -1.02, 0); return g; })(),
@@ -244,6 +247,11 @@ export class Skier {
   }
 
   _mat(key, opts, Phys = THREE.MeshStandardMaterial) {
+    if (SKIER_OPTS.lite && Phys === THREE.MeshPhysicalMaterial) {
+      // tablets: plain PBR is far cheaper than sheen / clearcoat / iridescence and looks nearly the same at game distance
+      Phys = THREE.MeshStandardMaterial;
+      opts = Object.fromEntries(Object.entries(opts).filter(([k]) => !/^(sheen|clearcoat|iridescence)/.test(k)));
+    }
     const m = new Phys(opts);
     this.mats[key] = m;
     return m;
@@ -269,7 +277,7 @@ export class Skier {
       grip: this._mat('grip', { roughness: 0.8, color: '#121316' }),
       zip: this._mat('zip', { roughness: 0.4, metalness: 0.5, color: '#16181c' }),
     };
-    M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15;
+    if (M.skiTop.isMeshPhysicalMaterial) { M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15; }
     const add = (name, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; m.receiveShadow = false; this.body.add(m); this.parts[name] = m; return m; };
     const F = fabrics();
     if (F) {
@@ -330,7 +338,7 @@ export class Skier {
     const L = this.look, M = this.mats, g = geos();
     M.skin.color.set(L.skin);
     M.jacket.color.set(L.jacket.color);
-    M.jacket.sheenColor.set(L.jacket.color).lerp(new THREE.Color('#ffffff'), 0.5);
+    if (M.jacket.sheenColor) M.jacket.sheenColor.set(L.jacket.color).lerp(new THREE.Color('#ffffff'), 0.5);
     M.jacket2.color.set(L.jacket.color2);
     M.pants.color.set(L.pants.color);
     M.helmet.color.set(L.helmet.color);
@@ -345,7 +353,7 @@ export class Skier {
     M.skiBase.color.set(L.skis.base);
     const puffy = L.jacket.style !== 'shell';
     this.parts.torso.geometry = puffy ? g.torso : g.shell;
-    this.parts.band.visible = L.jacket.style !== 'plain';
+    this.parts.band.visible = L.jacket.style === 'puffy'; // shells have no hem band
     for (const s of ['L', 'R']) {
       this.parts['ua' + s].geometry = puffy ? g.upperArm : g.upperArmShell;
       this.parts['fa' + s].geometry = puffy ? g.foreArm : g.foreArmShell;

@@ -1,29 +1,34 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=3';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=3';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=3';
-import { Skier } from './skier.js?v=3';
-import { Rider } from './rider.js?v=3';
-import { Tracks, Spray, Snowfall } from './fx.js?v=3';
-import { Input } from './input.js?v=3';
-import { Sound } from './audio.js?v=3';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=3';
-import { Account, cleanName } from './account.js?v=3';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=3';
-import { Thumbs } from './thumbs.js?v=3';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=3';
+import { PARKS, SUMMIT } from './parks.js?v=4';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=4';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=4';
+import { Skier, SKIER_OPTS } from './skier.js?v=4';
+import { Rider } from './rider.js?v=4';
+import { Tracks, Spray, Snowfall } from './fx.js?v=4';
+import { Input } from './input.js?v=4';
+import { Sound } from './audio.js?v=4';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=4';
+import { Account, cleanName } from './account.js?v=4';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=4';
+import { Thumbs } from './thumbs.js?v=4';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=4';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const isTouch = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
+// iPadOS Safari reports itself as a Mac, so also look for a "Mac" with a touch screen
+const isTablet = isTouch || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isTouch) document.body.classList.add('touch');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const career = new Career();
 const S = career.data.settings;
-const QUALITY = { low: { pr: 1, shadow: false }, medium: { pr: 1.25, shadow: true }, high: { pr: 1.5, shadow: true }, ultra: { pr: 2, shadow: true } };
-const quality = params.get('q') || S.quality || (isTouch ? 'medium' : 'high');
+// pr = highest pixel ratio; dynamic resolution drops toward min when the frame rate sags
+const QUALITY = { low: { pr: 1, min: 0.7, shadow: true, soft: false }, medium: { pr: 1.25, min: 0.75, shadow: true, soft: false }, high: { pr: 1.5, min: 0.85, shadow: true, soft: true }, ultra: { pr: 2, min: 1, shadow: true, soft: true } };
+let quality = params.get('q') || S.quality || (isTablet ? 'low' : 'high');
+if (!QUALITY[quality]) quality = 'high';
+SKIER_OPTS.lite = quality === 'low';
 const account = new Account();
 const sound = new Sound();
 sound.setVolume(S.volume);
@@ -35,13 +40,15 @@ const thumbs = new Thumbs();
 // ------------------------------------------------------------------ renderer
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance', stencil: false });
-renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[quality].pr));
+const PR = { max: Math.min(devicePixelRatio, QUALITY[quality].pr), min: Math.min(devicePixelRatio, QUALITY[quality].min) };
+PR.cur = PR.max;
+renderer.setPixelRatio(PR.cur);
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = QUALITY[quality].shadow;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = QUALITY[quality].soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const W = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 14000) };
 const L = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 3000) };
@@ -69,7 +76,7 @@ const TIPS = [
 let tipTimer = 0;
 (function flakes() {
   const el = $('loading');
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 26; i++) {
     const f = document.createElement('div');
     f.className = 'flake';
     const s = 2 + Math.random() * 4;
@@ -83,6 +90,7 @@ let tipTimer = 0;
 })();
 function progress(p, label) {
   $('lfill').style.width = Math.round(p * 100) + '%';
+  $('lpc').textContent = `Loading ${Math.round(p * 100)}%`;
   if (label) $('lstat').textContent = label;
 }
 const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -244,7 +252,7 @@ async function buildMountain() {
   lifts = PARKS.map(p => new DragLift(p, sc));
   tracks = new Tracks(sc);
   spray = new Spray(sc);
-  wsnow = new Snowfall(sc, isTouch ? 700 : 1600, 50);
+  wsnow = new Snowfall(sc, quality === 'low' ? 450 : isTouch ? 700 : 1600, 50);
   me = new Skier(career.look());
   me.setEnv(env);
   sc.add(me.root);
@@ -275,6 +283,8 @@ async function boot() {
   await buildMountain();
   clearInterval(tipTimer);
   $('lstat').textContent = 'Fannfell is open';
+  $('lpc').textContent = 'Ready';
+  $('lfill').style.width = '100%';
   $('lgo').hidden = false;
   $('lgo').focus();
   const go = () => {
@@ -488,7 +498,7 @@ function openCredits() {
 }
 function openSettings() {
   modal(`<div class="mk">Settings</div>
-    <div class="range"><span>Graphics</span><select id="stQ">${['low', 'medium', 'high', 'ultra'].map(q => `<option value="${q}" ${q === quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select></div>
+    <div class="range"><span>Graphics</span><select id="stQ">${['low', 'medium', 'high', 'ultra'].map(q => `<option value="${q}" ${q === quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}${q === 'low' ? ' (best for iPad)' : ''}</option>`).join('')}</select></div>
     <div class="range"><span>Volume</span><input type="range" id="stV" min="0" max="1" step="0.05" value="${S.volume}" style="padding:0"></div>
     <div class="range"><span>Lodge music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
     <div class="range"><span>Camera</span><select id="stC"><option value="0.8" ${S.cam == 0.8 ? 'selected' : ''}>Close</option><option value="1" ${S.cam == 1 ? 'selected' : ''}>Normal</option><option value="1.3" ${S.cam == 1.3 ? 'selected' : ''}>Far</option></select></div>
@@ -1172,7 +1182,7 @@ function ride(dt) {
   placeChase(false, dt);
   lights.follow(rider.pos);
   sendState(dt);
-  drawMinimap();
+  mapT += dt; if (mapT > 1 / 12) { mapT = 0; drawMinimap(); } // canvas 2D is costly on tablets; 12 Hz is plenty
   if (Math.random() < dt * 0.5) { career.data.stats.distance = (career.data.stats.distance || 0); }
 }
 let lastDist = 0;
@@ -1325,14 +1335,28 @@ $('bigmap').addEventListener('click', e => { if (e.target === $('bigmap')) toggl
 
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
-let fpsT = 0, fpsN = 0;
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; } };
+let fpsT = 0, fpsN = 0, mapT = 0;
+// dynamic resolution: average the frame time over ~1.5 s, then step the pixel ratio down when slow, up when there is headroom
+const DYN = { t: 0, n: 0, hold: 3 };
+function dynRes(dt) {
+  if (params.get('dyn') === '0' || document.hidden) return;
+  DYN.t += dt; DYN.n++;
+  if (DYN.t < 1.5) return;
+  const fps = DYN.n / DYN.t; DYN.t = 0; DYN.n = 0;
+  if (DYN.hold > 0) { DYN.hold--; return; } // ignore the first seconds (shader compiles, loading)
+  let next = PR.cur;
+  if (fps < 48) next = Math.max(PR.min, PR.cur - (fps < 35 ? 0.15 : 0.08));
+  else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
+  if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
+}
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   fpsT += dt; if (fpsT > 1) { fpsN = Math.round(fpsN * 0 + 1 / dt); fpsT = 0; }
   if (state === 'loading') return;
+  dynRes(dt);
   if (state === 'menu') {
     L.t += dt;
     L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });

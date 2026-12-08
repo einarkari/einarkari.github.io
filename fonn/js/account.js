@@ -1,7 +1,7 @@
 // Signing in. With a Firebase config (firebase-config.js) riders get real accounts with cloud saves.
 // Without one, signing in creates a rider profile on this device: a name and a private id, which is what
 // parties need to tell friends apart.
-import { FIREBASE_CONFIG } from './firebase-config.js?v=3';
+import { FIREBASE_CONFIG } from './firebase-config.js?v=4';
 
 const SDK = 'https://www.gstatic.com/firebasejs/12.19.0/';
 const LOCAL = 'fonn.account.v1';

@@ -63,20 +63,25 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 .coin::before { content: ""; width: 18px; height: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%233aa0ff'/%3E%3Cpath d='M12 4v16M5 8l14 8M19 8L5 16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='3' fill='%233aa0ff' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") center/contain no-repeat; }
 
 /* ---------------------------------------------------------------- loading */
-#loading { z-index: 60; display: grid; place-items: center; overflow: hidden; background: #2b3768; transition: opacity .6s; }
+#loading { z-index: 60; overflow: hidden; background: #f5f5f2; color: #0d0e10; transition: opacity .6s; }
 #loading.out { opacity: 0; pointer-events: none; }
-#loading svg.art { position: absolute; inset: 0; width: 100%; height: 100%; }
-#loading .flake { position: absolute; top: -10px; width: 4px; height: 4px; border-radius: 50%; background: #fff; opacity: .8; animation: fall linear infinite; }
-@keyframes fall { to { transform: translate3d(30px, 110vh, 0); } }
-.logo { position: relative; text-align: center; }
-.logo .w { font-family: var(--display); font-size: clamp(86px, 17vw, 210px); line-height: .8; color: #fff; text-shadow: 0 6px 0 #1b2140, 0 18px 40px rgba(0,0,0,0.35); transform: rotate(-4deg); display: inline-block; letter-spacing: 0.02em; }
-.logo .t { display: inline-block; margin-top: 14px; font-family: var(--display); font-size: clamp(18px, 3vw, 30px); background: var(--hot); color: #fff; padding: 6px 16px 3px; transform: rotate(-4deg); box-shadow: 0 4px 0 #1b2140; }
-#loading .bar { position: absolute; left: 50%; bottom: calc(60px + var(--sb)); transform: translateX(-50%); width: min(520px, 80vw); text-align: center; }
-#loading .track { height: 10px; border-radius: 6px; background: rgba(15, 18, 32, 0.55); overflow: hidden; border: 2px solid rgba(255,255,255,0.7); }
-#loading .fill { height: 100%; width: 0; background: var(--cream); transition: width .25s; }
-#loading .st { margin-top: 12px; font-family: var(--display); font-size: 20px; color: #fff; text-shadow: 0 2px 0 #1b2140; }
-#loading .tip { margin-top: 6px; font-size: 14px; color: rgba(255,255,255,0.85); min-height: 1.4em; }
-#loading .go { margin-top: 18px; }
+#loading .flake { position: absolute; top: -10px; width: 4px; height: 4px; border-radius: 50%; background: #c9ced6; opacity: .8; animation: fall linear infinite; }
+@keyframes fall { to { transform: translate3d(30px, 105vh, 0); } }
+#loading .rider { position: absolute; right: 1vw; bottom: 0; height: min(92vh, 54vw); width: auto; }
+#loading .logo { position: absolute; left: 6vw; top: 50%; transform: translateY(-62%); text-align: left; z-index: 1; }
+.logo .w { font-family: var(--body); font-weight: 1000; font-size: clamp(96px, 19vw, 300px); line-height: .78; letter-spacing: -0.055em; color: #0d0e10; text-transform: uppercase; transform: skewX(-13deg); display: inline-block; padding-right: .06em; }
+.logo .t { display: inline-flex; align-items: center; gap: 12px; margin: 22px 0 0 1.2vw; font-family: var(--body); font-weight: 800; font-size: clamp(11px, 1.3vw, 15px); letter-spacing: .32em; text-transform: uppercase; color: #0d0e10; }
+.logo .t::before { content: ""; width: 34px; height: 3px; background: var(--hot); transform: skewX(-13deg); }
+#loading .bar { position: absolute; left: 6vw; right: 52vw; bottom: calc(46px + var(--sb)); z-index: 2; }
+#loading .row { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; font-family: var(--body); font-weight: 800; font-size: 12px; letter-spacing: .28em; text-transform: uppercase; }
+#loading .st { color: #0d0e10; }
+#loading .pc { color: #0d0e10; opacity: .55; font-variant-numeric: tabular-nums; }
+#loading .track { margin-top: 10px; height: 2px; background: rgba(13,14,16,.14); overflow: hidden; }
+#loading .fill { height: 100%; width: 0; background: #0d0e10; transition: width .25s; }
+#loading .tip { margin-top: 12px; font-size: 14px; color: rgba(13,14,16,.62); min-height: 1.4em; max-width: 46ch; }
+#loading .go { margin-top: 16px; background: #0d0e10; color: #f5f5f2; box-shadow: none; }
+#loading .go .k { border-color: #f5f5f2; }
+@media (max-aspect-ratio: 1/1) { #loading .rider { height: 66vh; right: -16vw; bottom: 17vh; -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 99%); mask-image: linear-gradient(to bottom, #000 78%, transparent 99%); } #loading .logo { top: 24%; } #loading .bar { right: 6vw; } }
 
 /* ---------------------------------------------------------------- menu */
 #menu { pointer-events: none; }
@@ -291,28 +296,34 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
 
 <!-- loading -->
 <div id="loading" class="screen">
-  <svg class="art" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <svg class="rider" viewBox="0 0 620 760" aria-hidden="true">
     <defs>
-      <linearGradient id="lsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#28366b"/><stop offset=".55" stop-color="#7c78b8"/><stop offset="1" stop-color="#f2c2b3"/></linearGradient>
-      <linearGradient id="lsnow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0fb"/><stop offset="1" stop-color="#b9bfe6"/></linearGradient>
+      <linearGradient id="llens" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9fd4ff"/><stop offset=".45" stop-color="#2f78d6"/><stop offset="1" stop-color="#123c8c"/></linearGradient>
     </defs>
-    <rect width="1600" height="900" fill="url(#lsky)"/>
-    <circle cx="1180" cy="520" r="60" fill="#ffe3c9" opacity=".55"/>
-    <path d="M0 560 L170 430 L260 480 L420 330 L560 450 L700 380 L820 470 L1000 300 L1150 430 L1290 360 L1440 460 L1600 390 L1600 900 L0 900Z" fill="#8f97cf"/>
-    <path d="M420 330 L470 372 L440 368 L405 392 L380 362Z M1000 300 L1050 346 L1010 340 L980 360 L960 336Z M700 380 L735 405 L700 404Z" fill="#eef0fb"/>
-    <path d="M0 640 L240 520 L420 600 L640 470 L860 600 L1080 500 L1300 610 L1600 520 L1600 900 L0 900Z" fill="#b8bde6"/>
-    <path d="M0 720 C300 640 520 700 760 650 C1000 600 1250 690 1600 640 L1600 900 L0 900Z" fill="url(#lsnow)"/>
-    <g fill="#33406f">
-      <path d="M90 760 l26 -90 l26 90z M130 770 l20 -70 l20 70z M1420 720 l30 -100 l30 100z M1470 735 l22 -80 l22 80z M1360 742 l18 -60 l18 60z M260 742 l16 -58 l16 58z"/>
-    </g>
-    <path d="M520 900 C700 800 820 760 1060 700" stroke="#dfe3f8" stroke-width="10" fill="none" opacity=".8"/>
+    <!-- shoulders and shell jacket -->
+    <path d="M6 760 C20 640 66 560 160 524 L226 498 C270 520 360 520 404 498 L476 528 C566 562 606 650 618 760Z" fill="#0d0e10"/>
+    <!-- high collar flaring around the gaiter -->
+    <path d="M170 540 C176 480 184 430 196 392 L440 392 C452 430 460 480 466 540 C420 566 216 566 170 540Z" fill="#0d0e10"/>
+    <path d="M318 552 L312 760" stroke="#f5f5f2" stroke-width="3" opacity=".55"/>
+    <path d="M196 404 C200 470 212 520 232 548 M440 404 C436 470 424 520 404 548" stroke="#f5f5f2" stroke-width="2.5" fill="none" opacity=".3"/>
+    <path d="M120 640 l44 -16 M470 624 l44 18" stroke="#f5f5f2" stroke-width="3" opacity=".3"/>
+    <!-- neck gaiter pulled up over the face -->
+    <path d="M200 340 C198 400 204 440 214 470 C270 492 366 492 422 470 C432 440 438 400 436 340Z" fill="#0d0e10"/>
+    <path d="M222 430 C284 450 352 450 414 430" stroke="#f5f5f2" stroke-width="2.5" fill="none" opacity=".35"/>
+    <!-- helmet -->
+    <path d="M168 318 C160 180 240 108 322 108 C414 108 474 184 466 318 C440 336 196 336 168 318Z" fill="#0d0e10"/>
+    <path d="M262 136 l10 40 M318 126 l0 44 M372 134 l-8 40" stroke="#f5f5f2" stroke-width="9" stroke-linecap="round"/>
+    <!-- goggles: frame, strap, blue mirror lens -->
+    <path d="M150 262 C154 236 172 228 196 228 L438 228 C462 228 480 238 482 262 L482 330 C480 354 462 362 440 362 C400 362 374 340 316 340 C258 340 232 362 192 362 C170 362 152 354 150 330Z" fill="#0d0e10"/>
+    <path d="M172 268 C174 252 186 248 202 248 L432 248 C448 248 460 254 460 268 L460 324 C458 340 446 344 432 344 C398 344 372 322 316 322 C260 322 234 344 200 344 C186 344 174 338 172 324Z" fill="url(#llens)"/>
+    <path d="M196 262 L262 262 L222 334 L190 334Z" fill="#fff" opacity=".35"/>
   </svg>
-  <div class="logo"><div class="w">Fönn</div><br><div class="t">Freeski Mountain</div></div>
+  <div class="logo"><div class="w">Fönn</div><br><div class="t">Freeski mountain</div></div>
   <div class="bar">
+    <div class="row"><div class="st" id="lstat">Waxing skis…</div><div class="pc" id="lpc">Loading</div></div>
     <div class="track"><div class="fill" id="lfill"></div></div>
-    <div class="st" id="lstat">Waxing skis…</div>
     <div class="tip" id="ltip"></div>
-    <button class="cta go" id="lgo" hidden style="margin-left:auto;margin-right:auto;width:min(320px,80vw)"><span>Drop in</span><span class="k">ENTER</span></button>
+    <button class="cta go" id="lgo" hidden style="width:min(320px,80vw)"><span>Drop in</span><span class="k">ENTER</span></button>
   </div>
 </div>
 
@@ -445,6 +456,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=3"></script>
+<script type="module" src="js/main.js?v=4"></script>
 </body>
 </html>

@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=3';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=3';
-import { rng, clamp, smooth, lerp } from './util.js?v=3';
+import { PARKS } from './parks.js?v=4';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=4';
+import { rng, clamp, smooth, lerp } from './util.js?v=4';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -44,7 +44,7 @@ export function makeLights(scene, quality) {
   const hemi = new THREE.HemisphereLight(0xbfd6ff, 0xf4f1ea, 0.55);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
-  sun.castShadow = quality !== 'low';
+  sun.castShadow = true;
   const sz = { low: 1024, medium: 2048, high: 2048, ultra: 4096 }[quality] || 2048;
   sun.shadow.mapSize.set(sz, sz);
   const r = 48;

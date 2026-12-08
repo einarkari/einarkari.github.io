@@ -1,6 +1,6 @@
 // Gear catalogue, the daily shop, daily challenges and the player's saved progress.
-import { DEFAULT_LOOK } from './skier.js?v=3';
-import { rng } from './util.js?v=3';
+import { DEFAULT_LOOK } from './skier.js?v=4';
+import { rng } from './util.js?v=4';
 
 export const SLOTS = [
   { id: 'skis', name: 'Skis' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },
@@ -25,6 +25,7 @@ export const ITEMS = [
   S('storm', 'Stormur 112', '#2a3140', '#121418', '#9fb3c8', 'stripe', 'STORMUR', { speed: 0.85, pop: 0.6, spin: 0.45, grip: 0.75 }, 5400, 'Charger. Fast and planted on steep lines.'),
   S('gold', 'Gullfoss LTD', '#c9a227', '#141414', '#fff3c4', 'peaks', 'GULLFOSS', { speed: 0.8, pop: 0.85, spin: 0.8, grip: 0.8 }, 12000, 'Limited run. The best ski on the mountain.'),
 
+  J('charcoal', 'Kol Shell', '#2f2d2b', '#191817', 'shell', 0),
   J('teal', 'Glacier Puffer', '#2b8c8a', '#16191f', 'puffy', 0),
   J('ember', 'Ember Puffer', '#d8452f', '#1b1d22', 'puffy', 900),
   J('snowdrift', 'Snowdrift Puffer', '#eef1f4', '#9aa7b4', 'puffy', 1100),
@@ -38,6 +39,7 @@ export const ITEMS = [
   J('olive', 'Hekla Puffer', '#7d8a5c', '#efe6d0', 'puffy', 1000),
   J('signal', 'Signal Shell', '#ff5a36', '#ffffff', 'plain', 1500),
 
+  Pn('rust', 'Rust Pants', '#c4511f', 'baggy', 0),
   Pn('navy', 'Storm Navy Pants', '#2a3140', 'baggy', 0),
   Pn('black', 'Basalt Pants', '#17181c', 'baggy', 500),
   Pn('white', 'Whiteout Pants', '#e9edf1', 'baggy', 700),
@@ -96,7 +98,7 @@ for (const L of LOOKS) L.price = Math.round(L.items.reduce((s, id) => s + ITEM[i
 
 export const SKIN_TONES = ['#f1c7a8', '#e2a985', '#c98d68', '#a86f4c', '#7d4f35', '#5a3825'];
 
-const STARTER = ['s-park100', 'j-teal', 'p-navy', 'h-basalt', 'g-silver', 'gl-black', 'po-alu'];
+const STARTER = ['s-park100', 'j-charcoal', 'p-rust', 'j-teal', 'p-navy', 'h-basalt', 'g-blue', 'g-silver', 'gl-black', 'po-alu'];
 const KEY = 'fonn.save.v1';
 
 export function dayKey(d = new Date()) { return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -138,7 +140,8 @@ export class Career {
   _fresh() {
     return {
       v: 1, name: '', coins: 1500, owned: STARTER.slice(),
-      equip: { skis: 's-park100', jacket: 'j-teal', pants: 'p-navy', helmet: 'h-basalt', goggles: 'g-silver', gloves: 'gl-black', poles: 'po-alu' },
+      equip: { skis: 's-park100', jacket: 'j-charcoal', pants: 'p-rust', helmet: 'h-basalt', goggles: 'g-blue', gloves: 'gl-black', poles: 'po-alu' },
+      mig: 2,
       skin: 2,
       stats: { points: 0, tricks: 0, bestTrick: null, bestTrickPts: 0, airTime: 0, railDist: 0, distance: 0, topSpeed: 0, runs: 0, bails: 0 },
       best: {}, day: '', ch: {}, chDone: {},
@@ -148,7 +151,17 @@ export class Career {
   _load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (d && d.v === 1) { const f = this._fresh(); return { ...f, ...d, stats: { ...f.stats, ...d.stats }, settings: { ...f.settings, ...d.settings }, equip: { ...f.equip, ...d.equip } }; }
+      if (d && d.v === 1) {
+        const f = this._fresh();
+        // new starter kit (Dec 2026): everyone gets it, and riders still in the old default outfit switch to it
+        if ((d.mig || 0) < 2) {
+          d.owned = [...new Set([...(d.owned || []), ...STARTER])];
+          const e = d.equip || {};
+          if (e.jacket === 'j-teal' && e.pants === 'p-navy') { e.jacket = 'j-charcoal'; e.pants = 'p-rust'; if (e.goggles === 'g-silver') e.goggles = 'g-blue'; }
+          d.mig = 2;
+        }
+        return { ...f, ...d, stats: { ...f.stats, ...d.stats }, settings: { ...f.settings, ...d.settings }, equip: { ...f.equip, ...d.equip } };
+      }
     } catch (e) { /* fresh */ }
     return this._fresh();
   }
