@@ -1,0 +1,544 @@
+// The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
+// rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
+import * as THREE from 'three';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall } from './terrain.js';
+import { clamp, lerp, damp, wrapPi } from './util.js';
+
+const G = 9.81;
+const UP = new THREE.Vector3(0, 1, 0);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _n2 = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4();
+
+export const GRABS = { mute: 'Mute', safety: 'Safety', japan: 'Japan', tail: 'Tail' };
+const GRAB_POSE = {
+  mute: { armR: [0.12, 0.54, 0.34], skiPitch: 0, skiYaw: 0 },
+  safety: { armR: [-0.21, 0.55, 0.04], skiPitch: 0, skiYaw: 0 },
+  japan: { armR: [0.13, 0.6, 0.22], skiPitch: 0.55, skiYaw: 0.25 },
+  tail: { armL: [0.17, 0.74, -0.38], skiPitch: -0.5, skiYaw: 0 },
+};
+
+/** turn an air into a name and a score */
+export function nameAir(t) {
+  const flips = Math.round(Math.abs(t.flip) / (Math.PI * 2));
+  const front = t.flip > 0;
+  const quarter = t.fromRail;
+  const unit = quarter ? Math.PI / 2 : Math.PI;
+  const deg = Math.round(Math.abs(t.yaw) / unit) * (quarter ? 90 : 180);
+  const dir = t.yaw > 0 ? 'Left' : 'Right';
+  let name;
+  if (flips > 0) {
+    const mult = flips === 1 ? '' : flips === 2 ? 'Double ' : flips === 3 ? 'Triple ' : `${flips}x `;
+    if (deg >= 360 || (deg >= 180 && !front)) {
+      const base = front ? 'Misty' : (deg % 360 === 180 ? 'Rodeo' : 'Cork');
+      name = `${dir} ${mult}${base} ${deg}`;
+    } else name = `${mult}${front ? 'Frontflip' : 'Backflip'}`;
+  } else if (deg > 0) name = `${dir} ${deg}`;
+  else name = t.air > 0.55 ? 'Straight Air' : '';
+  if (quarter && deg > 0) name += ' Out';
+  if (t.switch && name) name = 'Switch ' + name;
+  if (t.grab && t.grabTime > 0.18 && (name || t.air > 0.3)) name = (name && name !== 'Straight Air' ? name + ' ' : '') + GRABS[t.grab] + (t.grabTime > 0.9 ? ' (tweaked)' : '');
+  if (!name) return null;
+  let pts = 60 * t.air;
+  const half = deg / 180;
+  pts += half * 260 + half * half * 70;
+  pts += flips * 850;
+  if (flips && deg >= 360) pts *= 1.15;
+  if (t.grab && t.grabTime > 0.18) pts += 180 + 260 * Math.min(1.5, t.grabTime);
+  if (t.switch) pts *= 1.25;
+  if (t.sketchy) pts *= 0.5;
+  return { name, pts: Math.round(pts / 5) * 5, big: deg >= 720 || flips >= 1 };
+}
+
+export class Rider {
+  constructor(opts) {
+    this.o = opts; // { rails, trees, onTrick, onBail, onLand, spray, tracks, sound }
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.q = new THREE.Quaternion();
+    this.heading = 0;
+    this.state = 'ground';
+    this.stats = { speed: 0.5, pop: 0.5, spin: 0.5, grip: 0.5 };
+    this.charge = 0;
+    this.edge = 0;
+    this.skid = 0;
+    this.tuck = 0;
+    this.switch = false;
+    this.air = null;
+    this.grind = null;
+    this.crashT = 0;
+    this.comp = 0; // landing compression for the pose
+    this.visYaw = 0;
+    this.lift = null;
+    this.frozen = false;
+    this.railCool = new Map();
+    this.distance = 0;
+    this.topSpeed = 0;
+  }
+
+  spawn(x, z, heading = 0) {
+    this.pos.set(x, height(x, z), z);
+    this.vel.set(0, 0, 0);
+    this.heading = heading;
+    this.state = 'ground';
+    this.air = null; this.grind = null; this.lift = null;
+    this.charge = 0; this.edge = 0; this.comp = 0;
+    this.switch = false;
+    this._groundQ();
+    if (this.o.tracks) this.o.tracks.reset();
+  }
+
+  get speed() { return this.vel.length(); }
+
+  update(dt, inp) {
+    if (this.frozen) return;
+    dt = Math.min(dt, 0.05);
+    const steps = Math.ceil(dt / (1 / 240));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      if (this.state === 'ground') this._ground(h, inp);
+      else if (this.state === 'air') this._air(h, inp);
+      else if (this.state === 'grind') this._grind(h, inp);
+      else if (this.state === 'crash') this._crash(h);
+      else if (this.state === 'lift') this._lift(h);
+      this._bounds();
+    }
+    this.comp = damp(this.comp, 0, 5, dt);
+    for (const [k, t] of this.railCool) { if (t - dt <= 0) this.railCool.delete(k); else this.railCool.set(k, t - dt); }
+    const sp = this.speed;
+    this.topSpeed = Math.max(this.topSpeed, sp);
+    // ski tracks
+    if (this.o.tracks && (this.state === 'ground' || this.state === 'air')) {
+      const on = this.state === 'ground';
+      _a.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
+      for (let i = 0; i < 2; i++) {
+        _b.copy(this.pos).addScaledVector(_a, i ? -0.13 : 0.13);
+        if (on) _b.y = height(_b.x, _b.z);
+        this.o.tracks.add(i, _b, _a, on, clamp(Math.abs(this.edge) + this.skid, 0, 1));
+      }
+    }
+    // spray
+    if (this.o.spray && this.state === 'ground' && sp > 4) {
+      const amt = (Math.abs(this.edge) * 0.6 + this.skid * 2.5) * sp / 14;
+      if (Math.random() < amt) {
+        _c.copy(this.vel).multiplyScalar(0.3);
+        _a.set(Math.cos(this.heading), 0, -Math.sin(this.heading)).multiplyScalar(-Math.sign(this.edge || 1) * (2 + this.skid * 5));
+        _c.add(_a);
+        this.o.spray.emit(this.pos, _c, 1 + Math.round(this.skid * 4), 1.2, 1.4 + this.skid * 2, 0.2 + this.skid * 0.2);
+      }
+    }
+  }
+
+  _bounds() {
+    const p = this.pos;
+    if (p.x < BOUNDS.x0) { p.x = BOUNDS.x0; this.vel.x = Math.max(0, this.vel.x); }
+    if (p.x > BOUNDS.x1) { p.x = BOUNDS.x1; this.vel.x = Math.min(0, this.vel.x); }
+    if (p.z < BOUNDS.z0) { p.z = BOUNDS.z0; this.vel.z = Math.max(0, this.vel.z); }
+    if (p.z > BOUNDS.z1) { p.z = BOUNDS.z1; this.vel.z = Math.min(0, this.vel.z); }
+  }
+
+  // ------------------------------------------------------------------ on the snow
+  _ground(dt, inp) {
+    const n = normalAt(this.pos.x, this.pos.z, _n);
+    const f = _a.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    f.addScaledVector(n, -f.dot(n)).normalize();
+    const l = _b.crossVectors(n, f).normalize();
+    const v = this.vel;
+    let va = v.dot(f), vl = v.dot(l);
+    const sp = Math.hypot(va, vl);
+    if (va < -0.8) this.switch = true; else if (va > 0.8) this.switch = false;
+    const braking = inp.y < -0.3, tuck = inp.y > 0.3;
+    this.tuck = damp(this.tuck, tuck ? 1 : 0, 6, dt);
+    // steering: a carved turn has a radius set by the ski's sidecut and edge angle
+    const steer = -inp.x;
+    const R = lerp(12, 7, this.stats.grip);
+    let rate = sp < 2 ? 1.7 : clamp(sp / R, 1.1, 2.6);
+    if (braking) rate *= 1.3;
+    this.heading = wrapPi(this.heading + steer * rate * dt);
+    this.edge = damp(this.edge, clamp(steer * Math.min(1, sp / 9), -1, 1), 6, dt);
+    // edges hold: sideways speed is turned into forward speed when carving, scrubbed when skidding
+    const k = braking ? 4 : lerp(6, 13, this.stats.grip);
+    const vl2 = vl * Math.exp(-k * dt);
+    if (!braking) va = (va >= 0 ? 1 : -1) * Math.sqrt(va * va + 0.88 * (vl * vl - vl2 * vl2));
+    this.skid = damp(this.skid, braking ? Math.min(1, sp / 6) : clamp(Math.abs(vl) / 6, 0, 1), 8, dt);
+    // skating: with W held and little speed, push off like a skater to get going on the flats
+    if (tuck && Math.abs(va) < 7 && !this.switch) va += 2.6 * dt * (1 - Math.abs(va) / 7);
+    // speed check before a jump: riders scrub to the speed the jump wants. Holding tuck means "send it".
+    this.speedCheck = 0;
+    if (!tuck && !braking) {
+      const ja = jumpAhead(this.pos.x, this.pos.z);
+      if (ja) {
+        const vmax = ja.f.vDesign * 1.03;
+        if (Math.abs(va) > vmax) { const dec = Math.min(5, (Math.abs(va) - vmax) * 2) * dt; va -= Math.sign(va) * dec; this.speedCheck = 1; }
+      }
+    }
+    // snow friction (braking = hockey stop)
+    const mu = 0.045 + (1 - this.stats.speed) * 0.015 + (braking ? 0.6 : 0);
+    const fr = mu * G * Math.max(0.2, n.y) * dt;
+    va = Math.abs(va) <= fr ? 0 : va - Math.sign(va) * fr;
+    v.copy(f).multiplyScalar(va).addScaledVector(l, vl2);
+    // gravity along the slope
+    _c.set(0, -G, 0);
+    _c.addScaledVector(n, -_c.dot(n));
+    v.addScaledVector(_c, dt);
+    // air drag: upright, crouched, tucked
+    const cda = lerp(0.85, 0.3, this.tuck) * (1 - 0.1 * this.stats.speed) - this.charge * 0.15;
+    const kd = 0.5 * 1.2 * cda / 80;
+    v.multiplyScalar(1 - kd * v.length() * dt);
+    // nearly stopped on the flat: settle
+    if (sp < 0.15 && n.y > 0.995 && !inp.x && !inp.y) v.multiplyScalar(0.9);
+    // move
+    this.pos.addScaledVector(v, dt);
+    this.distance += v.length() * dt;
+    // pop: hold jump to load up, release to ollie
+    if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.5);
+    else if (this.charge > 0) { this._pop(n); return; }
+    if (this._treeHit()) return;
+    const h = height(this.pos.x, this.pos.z);
+    const n2 = normalAt(this.pos.x, this.pos.z, _n2);
+    const gap = this.pos.y - h;
+    const vn = v.dot(n2);
+    if (gap > 0.06 || vn > G * n2.y * dt * 1.05 + 0.04) { this._takeoff(false); return; }
+    this.pos.y = h;
+    if (vn < 0) v.addScaledVector(n2, -vn);
+    this._groundQ();
+    this._railCheck(true);
+  }
+
+  _pop(n) {
+    const pv = (2.3 + 1.7 * this.charge) * (0.85 + 0.3 * this.stats.pop);
+    this.vel.addScaledVector(n, pv);
+    this.vel.y += pv * 0.15;
+    this.charge = 0;
+    this.pos.addScaledVector(n, 0.03);
+    this._takeoff(true);
+    if (this.o.sound) this.o.sound.thump(0.2);
+  }
+
+  _takeoff(popped, fromRail = false) {
+    this.state = 'air';
+    this.charge = 0;
+    this.air = { t: 0, yaw: 0, flip: 0, spinV: 0, flipV: 0, grab: null, grabTime: 0, bestGrab: null, bestGrabTime: 0, switch: this.switch, fromRail, popped, startY: this.pos.y, maxH: 0 };
+    this.grind = null;
+  }
+
+  _groundQ() {
+    const n = normalAt(this.pos.x, this.pos.z, _n);
+    const f = _a.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    f.addScaledVector(n, -f.dot(n)).normalize();
+    // inclination: lean into the turn, more at speed
+    const lean = clamp(this.edge * 0.75, -0.9, 0.9);
+    const up = _c.copy(n).applyAxisAngle(f, -lean).normalize();
+    const left = _b.crossVectors(up, f).normalize();
+    const fwd = _d.crossVectors(left, up).normalize();
+    _m.makeBasis(left, up, fwd);
+    this.q.setFromRotationMatrix(_m);
+  }
+
+  _treeHit() {
+    if (!this.o.trees) return false;
+    const t = this.o.trees.hit(this.pos.x, this.pos.z);
+    if (!t || this.pos.y > height(t[0], t[1]) + 6) return false;
+    if (this.speed > 7) { this.bail('Tree'); return true; }
+    // slow: just stop against it
+    _c.set(this.pos.x - t[0], 0, this.pos.z - t[1]).normalize();
+    this.pos.x = t[0] + _c.x * (t[2] + 0.02); this.pos.z = t[1] + _c.z * (t[2] + 0.02);
+    const vn = this.vel.dot(_c); if (vn < 0) this.vel.addScaledVector(_c, -vn);
+    return false;
+  }
+
+  // ------------------------------------------------------------------ in the air
+  _air(dt, inp) {
+    const a = this.air;
+    a.t += dt;
+    a.predT = (a.predT || 0) - dt;
+    const v = this.vel;
+    v.y -= G * dt;
+    v.multiplyScalar(1 - (0.5 * 1.2 * 0.6 / 80) * v.length() * dt);
+    // out of the top of a pipe wall: the vertical lip sends riders straight up, so keep them over the wall
+    const pw = pipeWall(this.pos.x, this.pos.z);
+    if (pw && v.x * pw.side > 0 && Math.abs(pw.d) > pw.edge - 0.6) v.x *= Math.exp(-12 * dt);
+    if (pw && Math.abs(pw.d) > pw.edge + 0.2 && v.y < 0) v.x -= pw.side * 3 * dt;
+    this.pos.addScaledVector(v, dt);
+    a.maxH = Math.max(a.maxH, this.pos.y - height(this.pos.x, this.pos.z));
+    // rotation: left/right spins, up/down flips. Momentum carries on when you let go, slowly.
+    const spinMax = lerp(6.2, 8.4, this.stats.spin), flipMax = lerp(4.6, 5.8, this.stats.spin);
+    const st = -inp.x * spinMax, ft = (inp.y > 0.3 ? 1 : inp.y < -0.3 ? -1 : 0) * flipMax;
+    a.spinV = inp.x ? damp(a.spinV, st, 7, dt) : damp(a.spinV, 0, 2.4, dt);
+    a.flipV = ft ? damp(a.flipV, ft, 6, dt) : damp(a.flipV, 0, 4, dt);
+    _q.setFromAxisAngle(UP, a.spinV * dt);
+    this.q.premultiply(_q);
+    _q.setFromAxisAngle(_c.set(1, 0, 0), a.flipV * dt);
+    this.q.multiply(_q);
+    a.yaw += a.spinV * dt;
+    a.flip += a.flipV * dt;
+    // grabs
+    if (inp.grab) { if (a.grab !== inp.grab) { a.grab = inp.grab; a.grabTime = 0; } a.grabTime += dt; if (a.grabTime > a.bestGrabTime) { a.bestGrab = a.grab; a.bestGrabTime = a.grabTime; } }
+    else a.grab = null;
+    const h = height(this.pos.x, this.pos.z);
+    // a rider who isn't throwing a rotation levels out and spots the landing, harder as the snow gets close
+    const tti = (this.pos.y - h) / Math.max(1, -v.y);
+    if (!inp.x && !ft && Math.abs(a.spinV) < 1.8 && Math.abs(a.flipV) < 2.2 && a.t > 0.12) this._spotLanding(dt, tti < 0.45 ? 7 : 2.4);
+    if (this._treeHit()) return;
+    if (this._railCheck(false)) return;
+    if (this.pos.y <= h && a.t > 0.04) this._land(h);
+    else if (this.pos.y <= h) this.pos.y = h;
+  }
+
+  _targetLandingQ(out, n) {
+    const fwdR = _a.set(0, 0, 1).applyQuaternion(this.q);
+    const vd = _b.copy(this.vel); vd.addScaledVector(n, -vd.dot(n));
+    if (vd.lengthSq() < 0.01) vd.copy(fwdR);
+    vd.normalize();
+    fwdR.addScaledVector(n, -fwdR.dot(n));
+    if (fwdR.lengthSq() < 1e-4) fwdR.copy(vd);
+    fwdR.normalize();
+    const sw = fwdR.dot(vd) < 0;
+    const fwd = _d.copy(vd).multiplyScalar(sw ? -1 : 1);
+    const left = _c.crossVectors(n, fwd).normalize();
+    fwd.crossVectors(left, n).normalize();
+    _m.makeBasis(left, n, fwd);
+    return out.setFromRotationMatrix(_m);
+  }
+
+  /** where this air comes down (a short ballistic look-ahead), for spotting the landing in a pipe or off a kicker */
+  _predictNormal() {
+    const a = this.air;
+    if (a.predT > 0) return a.predN;
+    a.predT = 1 / 30;
+    const p = _a.copy(this.pos), v = _b.copy(this.vel);
+    for (let i = 0; i < 80; i++) {
+      v.y -= G * 0.04;
+      p.addScaledVector(v, 0.04);
+      if (p.y <= height(p.x, p.z)) break;
+    }
+    a.predN = normalAt(p.x, p.z, a.predN || new THREE.Vector3(), 0.3);
+    return a.predN;
+  }
+
+  _spotLanding(dt, rate) {
+    const n = _n.copy(this._predictNormal());
+    this._targetLandingQ(_q2, n);
+    const ang = this.q.angleTo(_q2);
+    if (ang < 1.75) {
+      const k = 1 - Math.exp(-rate * dt);
+      const before = _a.set(0, 0, 1).applyQuaternion(this.q);
+      const by = Math.atan2(before.x, before.z);
+      this.q.slerp(_q2, k);
+      const after = _a.set(0, 0, 1).applyQuaternion(this.q);
+      this.air.yaw += wrapPi(Math.atan2(after.x, after.z) - by);
+    }
+  }
+
+  _land(h) {
+    const a = this.air;
+    const n = normalAt(this.pos.x, this.pos.z, _n, 0.3);
+    const upR = _a.set(0, 1, 0).applyQuaternion(this.q);
+    const fwdR = _b.set(0, 0, 1).applyQuaternion(this.q);
+    const v = this.vel;
+    const impact = -v.dot(n);
+    const aUp = upR.angleTo(n);
+    const vd = _c.copy(v).addScaledVector(n, -v.dot(n));
+    const sp = vd.length();
+    fwdR.addScaledVector(n, -fwdR.dot(n));
+    let aYaw = 0, sw = false;
+    if (sp > 1.5 && fwdR.lengthSq() > 1e-4) {
+      const cy = fwdR.normalize().dot(vd.normalize());
+      aYaw = Math.acos(Math.min(1, Math.abs(cy)));
+      sw = cy < 0;
+    }
+    this.pos.y = h;
+    const yawLim = sp < 9 || n.y < 0.8 ? 1.25 : 0.95;
+    if (aUp > 1.1 || aYaw > yawLim || impact > 17) { this.bail(aUp > 1.1 ? 'Over-rotated' : aYaw > yawLim ? 'Landed sideways' : 'Too much air'); return; }
+    const sketchy = aUp > 0.5 || aYaw > 0.5 || impact > 12;
+    v.addScaledVector(n, -v.dot(n));
+    if (sketchy) v.multiplyScalar(0.72);
+    const f = fwdR.lengthSq() > 1e-4 ? fwdR : _b.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    this.heading = Math.atan2(f.x, f.z);
+    this.switch = sw;
+    this.state = 'ground';
+    this.comp = clamp(impact / 9, 0.25, 1);
+    if (this.o.spray) this.o.spray.emit(this.pos, _d.copy(v).multiplyScalar(0.4), 10 + Math.round(impact * 2), 2.5, 2.2, 0.35);
+    if (this.o.sound) this.o.sound.thump(clamp(impact / 10, 0.15, 1));
+    this._groundQ();
+    const res = nameAir({ yaw: a.yaw, flip: a.flip, air: a.t, grab: a.bestGrab, grabTime: a.bestGrabTime, switch: a.switch, fromRail: a.fromRail, sketchy });
+    if (this.o.onLand) this.o.onLand({ air: a.t, height: a.maxH, sketchy, trick: res });
+    this.air = null;
+  }
+
+  // ------------------------------------------------------------------ rails and boxes
+  _railCheck(grounded) {
+    const rails = this.o.rails;
+    if (!rails) return false;
+    const p = this.pos, v = this.vel;
+    for (const r of rails) {
+      if (this.railCool.has(r)) continue;
+      // quick reject
+      if (Math.abs(p.x - r.a.x) > 2 || p.z < Math.min(r.a.z, r.b.z) - 1 || p.z > Math.max(r.a.z, r.b.z) + 1) continue;
+      _c.subVectors(p, r.a);
+      const t = _c.dot(r.dir);
+      if (t < -0.05 || t > r.len - 0.3) continue;
+      _d.copy(r.a).addScaledVector(r.dir, t);
+      const lat = Math.hypot(p.x - _d.x, p.z - _d.z);
+      const top = _d.y + (r.type === 'rail' ? 0.0 : 0.0);
+      const dy = p.y - top;
+      const along = v.dot(r.dir);
+      if (lat > (r.type === 'box' ? 0.42 : 0.34) || dy < -0.3 || dy > 0.35 || along < 2) continue;
+      if (!grounded && v.y > 1.5) continue;
+      // lock on
+      const fwdR = _a.set(0, 0, 1).applyQuaternion(this.q);
+      fwdR.y = 0; fwdR.normalize();
+      const rd = _b.set(r.dir.x, 0, r.dir.z).normalize();
+      const cosA = fwdR.dot(rd);
+      const sinA = fwdR.x * rd.z - fwdR.z * rd.x;
+      let stance, ang;
+      if (Math.abs(cosA) > 0.6) { stance = cosA > 0 ? 'fwd' : 'sw'; ang = cosA > 0 ? 0 : Math.PI; }
+      else { stance = 'side'; ang = sinA > 0 ? -Math.PI / 2 : Math.PI / 2; }
+      const spinOn = this.air ? Math.round(Math.abs(this.air.yaw) / (Math.PI / 2)) * 90 : 0;
+      const name = (spinOn >= 180 ? `${spinOn - (stance === 'side' ? 0 : 0)} On ` : '') + (stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (stance === 'sw' ? 'Switch 50-50' : '50-50'));
+      this.grind = { r, t, along, stance, ang, name, dist: 0, spinOn, wasAir: !grounded };
+      this.air = null;
+      this.state = 'grind';
+      this.pos.copy(_d);
+      this.vel.copy(r.dir).multiplyScalar(along);
+      if (this.o.sound) this.o.sound.thump(0.3);
+      return true;
+    }
+    return false;
+  }
+
+  _grind(dt, inp) {
+    const g = this.grind, r = g.r;
+    const acc = -G * r.dir.y - (r.type === 'box' ? 0.12 : 0.07) * G * Math.sign(g.along);
+    g.along += acc * dt;
+    g.t += g.along * dt;
+    g.dist += Math.abs(g.along) * dt;
+    this.pos.copy(r.a).addScaledVector(r.dir, g.t);
+    this.vel.copy(r.dir).multiplyScalar(g.along);
+    // orientation: along the rail, turned by the stance
+    const yaw = Math.atan2(r.dir.x, r.dir.z) + g.ang;
+    this.heading = yaw;
+    _q.setFromAxisAngle(UP, yaw);
+    this.q.copy(_q);
+    this.edge = damp(this.edge, Math.sin(this.t = (this.t || 0) + dt * 3) * 0.08, 4, dt);
+    if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.5);
+    const off = g.t > r.len || g.t < 0 || Math.abs(g.along) < 0.5;
+    const popped = !inp.jump && this.charge > 0;
+    if (off || popped) {
+      this.railCool.set(r, 0.6);
+      const res = { name: g.name, pts: Math.round((80 + g.dist * 22) * (g.stance === 'side' ? 1.3 : 1) * (g.spinOn >= 180 ? 1 + g.spinOn / 360 : 1) / 5) * 5, dist: g.dist, rail: true };
+      if (this.o.onGrind) this.o.onGrind(res);
+      this.switch = g.stance === 'sw';
+      this.vel.y += popped ? (2.2 + 1.5 * this.charge) : 0.8;
+      this.charge = 0;
+      this._takeoff(popped, g.stance === 'side');
+      this.air.switch = g.stance === 'sw';
+    }
+  }
+
+  // ------------------------------------------------------------------ bails
+  bail(why = '') {
+    if (this.state === 'crash') return;
+    this.state = 'crash';
+    this.crashT = 0;
+    this.air = null; this.grind = null; this.charge = 0;
+    this.crashSpin = (Math.random() - 0.5) * 6;
+    if (this.o.onBail) this.o.onBail(why);
+    if (this.o.sound) this.o.sound.bail();
+    if (this.o.spray) this.o.spray.emit(this.pos, this.vel.clone().multiplyScalar(0.3), 40, 3, 3, 0.5);
+  }
+
+  _crash(dt) {
+    this.crashT += dt;
+    const h = height(this.pos.x, this.pos.z);
+    const v = this.vel;
+    if (this.pos.y > h + 0.05) { v.y -= G * dt; }
+    else {
+      this.pos.y = h;
+      const n = normalAt(this.pos.x, this.pos.z, _n);
+      v.addScaledVector(n, -Math.min(0, v.dot(n)) * 1.0);
+      const sp = v.length();
+      const fr = Math.min(sp, 7 * dt);
+      if (sp > 0) v.multiplyScalar(1 - fr / sp);
+    }
+    this.pos.addScaledVector(v, dt);
+    const ph = Math.min(1, this.crashT * 2.5);
+    _q.setFromAxisAngle(UP, this.heading + this.crashSpin * this.crashT * 0.3);
+    _q2.setFromAxisAngle(_a.set(1, 0, 0), -1.35 * ph);
+    this.q.copy(_q).multiply(_q2);
+    if (this.crashT > 2.1) {
+      // back on your feet, facing down the hill
+      const n = normalAt(this.pos.x, this.pos.z, _n);
+      this.heading = Math.atan2(n.x, n.z);
+      if (Math.hypot(n.x, n.z) < 0.05) this.heading = 0;
+      this.vel.set(0, 0, 0);
+      this.pos.y = height(this.pos.x, this.pos.z);
+      this.state = 'ground';
+      this._groundQ();
+    }
+  }
+
+  // ------------------------------------------------------------------ drag lift
+  startLift(lift) {
+    this.lift = { L: lift, u: Math.max(0, lift.zBottom - this.pos.z) };
+    this.state = 'lift';
+    this.air = null; this.grind = null; this.charge = 0;
+    this.vel.set(0, 0, 0);
+    if (this.o.tracks) this.o.tracks.reset();
+  }
+  _lift(dt) {
+    const L = this.lift.L;
+    this.lift.u += L.speed * dt;
+    L.trackPoint(this.lift.u, this.pos);
+    this.heading = Math.PI;
+    this.edge = 0;
+    const n = normalAt(this.pos.x, this.pos.z, _n);
+    const f = _a.set(0, 0, -1); f.addScaledVector(n, -f.dot(n)).normalize();
+    const left = _b.crossVectors(n, f).normalize();
+    _m.makeBasis(left, n, f);
+    this.q.setFromRotationMatrix(_m);
+    this.vel.copy(f).multiplyScalar(L.speed);
+    if (this.lift.u >= L.len) this.endLift();
+  }
+  endLift() {
+    const L = this.lift.L;
+    // step off at the top and turn toward the park
+    const x = L.park.cx + Math.sign(L.park.lift) * 6, z = L.zTop + 6;
+    this.lift = null;
+    this.spawn(x, z, 0);
+    if (this.o.onLiftEnd) this.o.onLiftEnd(L);
+  }
+
+  /** pose for the rider model this frame */
+  poseFor(inp) {
+    const st = this.state;
+    const P = { mode: 'ski', armL: null, armR: null, skiPitch: 0, skiYaw: 0, skiRoll: 0, flail: 0, legTuck: 0, lean: 0, twist: 0, side: 0, poleSwing: 0, spread: 0.13, head: 0 };
+    if (st === 'ground') {
+      P.crouch = clamp(0.28 + this.charge * 0.5 + this.tuck * 0.55 + this.comp * 0.55 + this.skid * 0.15, 0, 1);
+      P.side = this.edge * 0.45;
+      P.twist = -this.edge * 0.3;
+      P.lean = this.tuck * 0.15;
+      P.spread = 0.12 + Math.abs(this.edge) * 0.03;
+      if (this.tuck > 0.5) { P.armL = new THREE.Vector3(0.18, 0.62, 0.42); P.armR = new THREE.Vector3(-0.18, 0.62, 0.42); }
+    } else if (st === 'air') {
+      const a = this.air;
+      const g = a.grab;
+      P.crouch = 0.42;
+      P.legTuck = g ? 1 : 0.3 + Math.min(0.3, Math.abs(a.flipV) * 0.06);
+      P.flail = g ? 0 : clamp(Math.abs(a.spinV) * 0.04, 0, 0.3);
+      if (g) {
+        const gp = GRAB_POSE[g];
+        if (gp.armR) P.armR = new THREE.Vector3(...gp.armR);
+        if (gp.armL) P.armL = new THREE.Vector3(...gp.armL);
+        P.skiPitch = gp.skiPitch; P.skiYaw = gp.skiYaw;
+        P.crouch = 0.78;
+      }
+    } else if (st === 'grind') {
+      P.crouch = 0.42; P.flail = 0.32;
+    } else if (st === 'lift') {
+      P.mode = 'lift'; P.crouch = 0.22;
+    } else if (st === 'crash') {
+      P.crouch = 0.1; P.flail = 1; P.legTuck = 0.2;
+    }
+    return P;
+  }
+}

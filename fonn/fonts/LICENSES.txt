@@ -1,0 +1,8 @@
+Fonts used by Fönn, served from this folder:
+
+permanent-marker.woff2  Permanent Marker by Font Diner. Apache License 2.0.
+                        https://fonts.google.com/specimen/Permanent+Marker
+dm-sans-*.woff2         DM Sans, Copyright 2014 The DM Sans Project Authors. SIL Open Font License 1.1.
+                        https://github.com/googlefonts/dm-fonts
+
+Files taken from the Fontsource packages (@fontsource/permanent-marker, @fontsource-variable/dm-sans).

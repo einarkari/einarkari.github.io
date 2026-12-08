@@ -1,0 +1,437 @@
+// Fannfell: the mountain's shape, the groomed parks cut into it, and the snow surface.
+// height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
+import * as THREE from 'three';
+import { PARKS } from './parks.js';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js';
+
+export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
+export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
+const BLEND = 38; // metres over which a park's grooming blends into the natural slope
+
+// ------------------------------------------------------------------ the natural mountain
+export function natural(x, z) {
+  const t = clamp(z / 2000, 0, 1);
+  let h;
+  if (z < 0) h = 720 + z * 0.55;
+  else if (z <= 2000) h = 720 * Math.pow(1 - t, 1.35);
+  else h = -(z - 2000) * 0.025;
+  // summit peak and shoulders
+  h += 95 * Math.exp(-((x / 240) ** 2 + ((z + 40) / 170) ** 2));
+  h += 60 * Math.exp(-(((x - 520) / 260) ** 2 + ((z - 250) / 260) ** 2));
+  h += 45 * Math.exp(-(((x + 560) / 240) ** 2 + ((z - 380) / 300) ** 2));
+  // the valley rises into side ridges
+  const ax = Math.abs(x);
+  h += 0.00008 * x * x * (1 - t * 0.6);
+  h += 430 * smooth(640, 1250, ax) * (0.55 + 0.45 * ridged(x / 420, z / 520)) * (1.05 - t * 0.55);
+  // gullies, rolls and small texture, quieter near the village
+  const v = 1 - smooth(1850, 2050, z);
+  h += (26 * fbm(x / 230, z / 300, 4) + 7 * fbm(x / 60, z / 70, 3)) * v;
+  h += 30 * (ridged(x / 330 + 3.1, z / 420) - 0.45) * v * (0.4 + 0.6 * smooth(100, 500, ax));
+  h += 1.2 * vnoise(x / 9, z / 9) * v;
+  return h;
+}
+
+// ------------------------------------------------------------------ park profiles
+for (const p of PARKS) {
+  p.L = p.z1 - p.z0;
+  const y0 = natural(p.cx, p.z0), y1 = natural(p.cx, p.z1);
+  const s0 = -80, n = Math.ceil(p.L + 160);
+  const A = new Float32Array(n + 1);
+  let acc = 0;
+  for (let i = 0; i <= n; i++) {
+    const s = s0 + i;
+    acc += smooth(6, 24, s) * (1 - smooth(p.L - 40, p.L - 12, s));
+    A[i] = acc;
+  }
+  const total = A[Math.round(p.L - s0)] || acc;
+  p.prof = new Float32Array(n + 1);
+  for (let i = 0; i <= n; i++) p.prof[i] = y0 - (y0 - y1) * (A[i] / total);
+  p.profS0 = s0;
+  p.y0 = y0; p.y1 = y1;
+  p.grade = Math.atan((y0 - y1) / (p.L - 40)) * 180 / Math.PI;
+  // pre-compute the shapes of the jumps
+  for (const f of p.feats) {
+    if (f.type === 'kick') {
+      const th = f.theta * Math.PI / 180;
+      f.R = f.L / Math.sin(th);
+      f.hk = f.R * (1 - Math.cos(th));
+      f.hd = f.hk * 0.9;
+      f.tanr = Math.tan(f.rel * Math.PI / 180);
+      f.landLen = f.hd / f.tanr;
+      f.Wd = f.W + 6;
+      f.side = Math.max(2, f.hd * 1.5);
+      f.end = f.s + f.L + f.gap + f.landLen + 5;
+    } else if (f.type === 'rail' || f.type === 'box') {
+      f.end = f.s + f.len;
+    }
+  }
+  p.jumps = p.feats.filter(f => f.type === 'kick').length;
+  p.rails = p.feats.filter(f => f.type === 'rail' || f.type === 'box').length;
+}
+
+export function profile(p, s) {
+  const u = s - p.profS0;
+  if (u <= 0) return p.prof[0];
+  const i = Math.floor(u);
+  if (i >= p.prof.length - 1) return p.prof[p.prof.length - 1];
+  const f = u - i;
+  return p.prof[i] * (1 - f) + p.prof[i + 1] * f;
+}
+
+const sq = (x, k) => (x <= -k ? 0 : x >= k ? x : (x + k) * (x + k) / (4 * k)); // smooth max(x, 0)
+
+/** height of a kicker's riding surface above the base line (0 outside) */
+export function kickerHeight(f, s, d) {
+  const u = s - f.s;
+  if (u < 0 || u > f.L) return 0;
+  const dd = Math.abs(d - f.d);
+  const sw = Math.max(1, f.hk * 0.7);
+  if (dd > f.W / 2 + sw) return 0;
+  const k = f.R - Math.sqrt(Math.max(0, f.R * f.R - u * u));
+  const lat = 1 - smooth(f.W / 2, f.W / 2 + sw, dd);
+  return k * lat;
+}
+
+/** the snow table behind a kicker: deck, knuckle and landing */
+function tableHeight(f, s, d) {
+  const u = s - (f.s + f.L);
+  if (u < -1.6 || u > f.gap + f.landLen + 4) return 0;
+  const dd = Math.abs(d - f.d);
+  if (dd > f.Wd / 2 + f.side) return 0;
+  const lat = 1 - smooth(f.Wd / 2, f.Wd / 2 + f.side, dd);
+  let h;
+  if (u < 0) h = f.hd * smooth(-1.6, 0, u);
+  else {
+    const x = u - f.gap;
+    h = f.hd - f.tanr * sq(x, 1.6);
+    h = sq(h, 0.9);
+  }
+  return h * lat;
+}
+
+/** small snow ramp up to the start of a rail or box */
+function rampHeight(f, s, d) {
+  const u = s - (f.s - f.ramp);
+  if (u < 0 || u > f.ramp) return 0;
+  const hw = f.type === 'box' ? 0.75 : 0.6;
+  const dd = Math.abs(d - f.d);
+  if (dd > hw + 0.5) return 0;
+  return (f.h - 0.04) * (u / f.ramp) * (1 - smooth(hw, hw + 0.5, dd));
+}
+
+function pipeDepth(pp, s, d) {
+  const m = smooth(pp.s0 - 22, pp.s0, s) * (1 - smooth(pp.s0 + pp.len, pp.s0 + pp.len + 22, s));
+  if (m <= 0) return 0;
+  const t = Math.abs(d) - pp.F / 2;
+  let c;
+  const xa = pp.R * Math.sin(88 * Math.PI / 180);
+  if (t <= 0) c = 0;
+  else if (t < xa) c = pp.R - Math.sqrt(pp.R * pp.R - t * t);
+  else {
+    const ca = pp.R * (1 - Math.cos(88 * Math.PI / 180));
+    c = Math.min(pp.H, ca + (t - xa) * 28.6);
+  }
+  return m * (pp.H - c);
+}
+
+/** park surface (base + features) at park coordinates */
+export function parkSurface(p, s, d, withKickers = true) {
+  let h = profile(p, s);
+  let add = 0;
+  for (const f of p.feats) {
+    if (s < f.s - 4 || s > (f.end || f.s + 40)) continue;
+    if (f.type === 'kick') {
+      const t = tableHeight(f, s, d);
+      const k = withKickers ? kickerHeight(f, s, d) : 0;
+      add += Math.max(t, k);
+    } else {
+      add += rampHeight(f, s, d);
+    }
+  }
+  if (p.pipe) h -= pipeDepth(p.pipe, s, d);
+  return h + add;
+}
+
+/** which park (if any) influences this spot, with its blend weight */
+export function parkAt(x, z) {
+  for (const p of PARKS) {
+    if (z < p.z0 - 34 || z > p.z1 + 44) continue;
+    const d = x - p.cx;
+    if (Math.abs(d) > p.hw + BLEND) continue;
+    const wz = smooth(p.z0 - 34, p.z0 - 4, z) * (1 - smooth(p.z1 + 4, p.z1 + 44, z));
+    const wx = 1 - smooth(p.hw, p.hw + BLEND, Math.abs(d));
+    return { p, s: z - p.z0, d, w: wx * wz };
+  }
+  return null;
+}
+
+export function height(x, z, withKickers = true) {
+  const n = natural(x, z);
+  const pa = parkAt(x, z);
+  if (!pa || pa.w <= 0) return n;
+  const ps = parkSurface(pa.p, pa.s, pa.d, withKickers);
+  if (pa.w >= 1) return ps;
+  return n + (ps - n) * pa.w;
+}
+
+const _n = new THREE.Vector3();
+export function normalAt(x, z, out = _n, e = 0.08) {
+  const hx = height(x + e, z) - height(x - e, z);
+  const hz = height(x, z + e) - height(x, z - e);
+  return out.set(-hx, 2 * e, -hz).normalize();
+}
+
+/** every rail and box on the mountain as a world-space segment */
+export function allRails() {
+  const out = [];
+  for (const p of PARKS) for (const f of p.feats) {
+    if (f.type !== 'rail' && f.type !== 'box') continue;
+    const x = p.cx + f.d;
+    const a = new THREE.Vector3(x, profile(p, f.s) + f.h, p.z0 + f.s);
+    const b = new THREE.Vector3(x, profile(p, f.s + f.len) + f.h, p.z0 + f.s + f.len);
+    out.push({ a, b, type: f.type, park: p, f, dir: b.clone().sub(a).normalize(), len: a.distanceTo(b) });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ snow material
+const SNOW_GLSL = `
+float fh21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float fvn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+  return mix(mix(fh21(i), fh21(i+vec2(1.0,0.0)), u.x), mix(fh21(i+vec2(0.0,1.0)), fh21(i+vec2(1.0,1.0)), u.x), u.y); }
+float fsn(vec2 q){ return fvn(q*0.9)*0.5 + fvn(q*2.7)*0.3 + fvn(q*7.9)*0.2; }
+`;
+
+export function makeSnowMaterial(opts = {}) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
+  mat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float groom;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float slope = 1.0 - normalize(vWNrm).y;
+          float n1 = fvn(vWPos.xz * 0.07) * 0.6 + fvn(vWPos.xz * 0.45) * 0.4;
+          gRock = smoothstep(0.3, 0.42, slope + (n1 - 0.5) * 0.22) * (1.0 - smoothstep(0.15, 0.5, vGroom));
+          float speck = step(0.62, fvn(vWPos.xz * 2.3 + 7.0)) * 0.8;
+          vec3 snow = vec3(0.925, 0.945, 0.975) * (0.95 + 0.05 * n1);
+          vec3 rockC = mix(vec3(0.17, 0.165, 0.17), vec3(0.33, 0.31, 0.3), fvn(vWPos.xz * 0.25 + 3.0));
+          rockC = mix(rockC, snow, speck * (1.0 - smoothstep(0.45, 0.7, slope)));
+          diffuseColor.rgb = mix(snow, rockC, gRock);
+          float fw = fwidth(vWPos.x * 4.0);
+          float cord = 0.5 + 0.5 * sin(vWPos.x * 25.13);
+          float pass = 0.5 + 0.5 * sin(vWPos.x * 1.31 + fvn(vWPos.xz*0.05) * 2.0);
+          diffuseColor.rgb *= 1.0 - vGroom * (0.03 * cord * (1.0 - smoothstep(0.12, 0.45, fw)) + 0.02 * pass);
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec2 q = vWPos.xz;
+          float e = 0.12;
+          float gx = fsn(q + vec2(e, 0.0)) - fsn(q - vec2(e, 0.0));
+          float gz = fsn(q + vec2(0.0, e)) - fsn(q - vec2(0.0, e));
+          float dist = length(cameraPosition - vWPos);
+          float near = 1.0 - smoothstep(20.0, 140.0, dist);
+          float k = mix(0.35, 0.9, gRock) * (0.35 + 0.65 * near);
+          float cx = cos(vWPos.x * 25.13) * vGroom * 0.12 * (1.0 - smoothstep(3.0, 12.0, dist));
+          vec3 dN = vec3(-gx * k - cx, 0.0, -gz * k);
+          normal = normalize(normal + mat3(viewMatrix) * dN);
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          vec3 V = normalize(cameraPosition - vWPos);
+          vec2 cell = floor(vWPos.xz * 26.0 + V.xz * 3.0);
+          float r = fh21(cell);
+          float dist = length(cameraPosition - vWPos);
+          float sp = step(0.9965, r) * (1.0 - gRock) * (1.0 - smoothstep(5.0, 28.0, dist));
+          totalEmissiveRadiance += vec3(0.9, 0.95, 1.0) * sp * 1.3;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'fonn-snow';
+  return mat;
+}
+
+// ------------------------------------------------------------------ meshes
+function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
+  const n = Math.round(size / step);
+  const verts = (n + 1) * (n + 1);
+  const pos = new Float32Array(verts * 3);
+  const groom = new Float32Array(verts);
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+    const k = j * (n + 1) + i;
+    const x = x0 + i * step, z = z0 + j * step;
+    pos[k * 3] = x; pos[k * 3 + 1] = fn(x, z); pos[k * 3 + 2] = z;
+    groom[k] = groomFn ? groomFn(x, z) : 0;
+  }
+  const idx = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    if (skip && skip(x0 + (i + 0.5) * step, z0 + (j + 0.5) * step)) continue;
+    const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  let P = pos, G = groom;
+  if (skirt) {
+    // a short curtain down from the edge hides cracks against neighbouring meshes of another resolution
+    const edge = [];
+    for (let i = 0; i <= n; i++) edge.push(i);
+    for (let j = 1; j <= n; j++) edge.push(j * (n + 1) + n);
+    for (let i = n - 1; i >= 0; i--) edge.push(n * (n + 1) + i);
+    for (let j = n - 1; j >= 1; j--) edge.push(j * (n + 1));
+    edge.push(0);
+    const extra = edge.length;
+    P = new Float32Array((verts + extra) * 3); P.set(pos);
+    G = new Float32Array(verts + extra); G.set(groom);
+    edge.forEach((v, i) => {
+      P[(verts + i) * 3] = pos[v * 3]; P[(verts + i) * 3 + 1] = pos[v * 3 + 1] - skirt; P[(verts + i) * 3 + 2] = pos[v * 3 + 2];
+      G[verts + i] = groom[v];
+    });
+    for (let i = 0; i < extra - 1; i++) {
+      const a = edge[i], b = edge[i + 1], c = verts + i, d = verts + i + 1;
+      idx.push(a, b, c, b, d, c, a, c, b, b, c, d); // both sides
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  g.setAttribute('groom', new THREE.BufferAttribute(G, 1));
+  g.setIndex(idx);
+  // normals from the exact height function (sharper than averaged triangle normals)
+  const nrm = new Float32Array(P.length);
+  const v = new THREE.Vector3();
+  for (let k = 0; k < P.length / 3; k++) {
+    const x = P[k * 3], z = P[k * 3 + 2];
+    const e = Math.max(0.05, step * 0.5);
+    const hx = fn(x + e, z) - fn(x - e, z), hz = fn(x, z + e) - fn(x, z - e);
+    v.set(-hx, 2 * e, -hz).normalize();
+    nrm[k * 3] = v.x; nrm[k * 3 + 1] = v.y; nrm[k * 3 + 2] = v.z;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+const groomAt = (x, z) => { const pa = parkAt(x, z); return pa ? pa.w : 0; };
+const meshHeight = (x, z) => height(x, z, false);
+
+/** 64 m cells that need fine detail, with the step they need */
+function fineCells() {
+  const cells = new Map();
+  for (const p of PARKS) {
+    const x0 = Math.floor((p.cx - p.hw - 10 - AREA.x0) / 64), x1 = Math.floor((p.cx + p.hw + 10 - AREA.x0) / 64);
+    const z0 = Math.floor((p.z0 - 30 - AREA.z0) / 64), z1 = Math.floor((p.z1 + 30 - AREA.z0) / 64);
+    for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
+      let step = 1;
+      if (p.pipe) {
+        const zz0 = AREA.z0 + j * 64, zz1 = zz0 + 64;
+        if (zz1 > p.z0 + p.pipe.s0 - 30 && zz0 < p.z0 + p.pipe.s0 + p.pipe.len + 30) step = 0.5;
+      }
+      const key = i + ',' + j;
+      cells.set(key, Math.min(step, cells.get(key) || 9));
+    }
+  }
+  return cells;
+}
+
+/** build the whole mountain; onProgress(0..1). Yields to the browser between chunks. */
+export async function buildTerrain(scene, quality, onProgress = () => {}) {
+  const mat = makeSnowMaterial();
+  const group = new THREE.Group();
+  const fine = fineCells();
+  const inFine = (x, z) => fine.has(Math.floor((x - AREA.x0) / 64) + ',' + Math.floor((z - AREA.z0) / 64));
+  const CH = 256;
+  const coarse = quality === 'low' ? 8 : 4;
+  const jobs = [];
+  for (let x = AREA.x0; x < AREA.x1; x += CH) for (let z = AREA.z0; z < AREA.z1; z += CH) jobs.push({ k: 'c', x, z });
+  for (const [key, step] of fine) {
+    const [i, j] = key.split(',').map(Number);
+    jobs.push({ k: 'f', x: AREA.x0 + i * 64, z: AREA.z0 + j * 64, step: quality === 'low' ? step * 2 : step });
+  }
+  jobs.push({ k: 'o' });
+  let done = 0, last = performance.now();
+  for (const j of jobs) {
+    let g;
+    if (j.k === 'c') g = gridGeometry(j.x, j.z, CH, coarse, inFine, 2, meshHeight, groomAt);
+    else if (j.k === 'f') g = gridGeometry(j.x, j.z, 64, j.step, null, 1.2, meshHeight, groomAt);
+    else g = outerGeometry();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    m.matrixAutoUpdate = false;
+    group.add(m);
+    done++;
+    if (performance.now() - last > 40) { onProgress(done / jobs.length); await new Promise(r => setTimeout(r, 0)); last = performance.now(); }
+  }
+  onProgress(1);
+  scene.add(group);
+  return { group, mat };
+}
+
+/** the far mountains all around, at low detail */
+function outerGeometry() {
+  const x0 = -5200, z0 = -4200, size = 10400, step = 80;
+  const far = (x, z) => {
+    const inside = x > AREA.x0 && x < AREA.x1 && z > AREA.z0 && z < AREA.z1;
+    if (inside) return natural(x, z) - 4;
+    const r = Math.hypot(x / 1.1, (z - 1000) / 1.4);
+    let h = natural(clamp(x, -2400, 2400), clamp(z, -1500, 3000));
+    h += 900 * smooth(1300, 3400, r) * (0.5 + 0.5 * ridged(x / 900, z / 900, 5));
+    if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 900 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
+    return h;
+  };
+  return gridGeometry(x0, z0, size, step, (x, z) => x > AREA.x0 + 40 && x < AREA.x1 - 40 && z > AREA.z0 + 40 && z < AREA.z1 - 40, 0, far, null);
+}
+
+// ------------------------------------------------------------------ jump design speeds
+// For every kicker: the take-off speed that puts a rider (with a normal pop) a third of the way down the landing.
+// The rider physics uses it as a gentle speed check on the run-in, the way real riders scrub speed.
+function flight(p, f, v) {
+  const sl = f.s + f.L;
+  const z0 = p.z0 + sl, x = p.cx + f.d;
+  const y0 = profile(p, sl) + f.hk;
+  const a = Math.atan2(profile(p, sl - 1) - profile(p, sl + 1), 2); // base slope, positive downhill
+  const th = f.theta * Math.PI / 180 - a; // take-off angle above horizontal
+  let vz = v * Math.cos(th), vy = v * Math.sin(th);
+  // a normal pop off the lip
+  vz += -Math.sin(th) * 3.0; vy += Math.cos(th) * 3.0;
+  let z = z0, y = y0;
+  for (let i = 0; i < 1200; i++) {
+    const sp = Math.hypot(vz, vy), k = 0.0045 * sp;
+    vz -= vz * k * 0.01; vy -= (9.81 + vy * k) * 0.01;
+    z += vz * 0.01; y += vy * 0.01;
+    if (i > 5 && y <= height(x, z)) return z - p.z0;
+  }
+  return 1e9;
+}
+function solveSpeed(p, f) {
+  const target = f.s + f.L + f.gap + f.landLen * 0.38;
+  let lo = 4, hi = 40;
+  for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (flight(p, f, m) < target) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+// (table gaps in parks.js were sized with this so each jump wants a natural speed for its size)
+for (const p of PARKS) for (const f of p.feats) if (f.type === 'kick') f.vDesign = solveSpeed(p, f);
+
+/** the jump ahead of a rider on a park's line, if it is close */
+export function jumpAhead(x, z) {
+  const pa = parkAt(x, z);
+  if (!pa || pa.w < 0.5) return null;
+  for (const f of pa.p.feats) {
+    if (f.type !== 'kick') continue;
+    const u = pa.s - f.s;
+    if (u > -55 && u < f.L && Math.abs(pa.d - f.d) < f.W / 2 + 3) return { f, u, p: pa.p };
+  }
+  return null;
+}
+
+/** in the superpipe: which wall a rider is over (+1 / -1), with the pipe's park, or null */
+export function pipeWall(x, z) {
+  for (const p of PARKS) {
+    const pp = p.pipe;
+    if (!pp) continue;
+    const s = z - p.z0, d = x - p.cx;
+    if (s < pp.s0 || s > pp.s0 + pp.len) continue;
+    const edge = pp.F / 2 + pp.R;
+    if (Math.abs(d) > edge - 1.2 && Math.abs(d) < edge + 1.5) return { side: Math.sign(d), p, edge, d };
+  }
+  return null;
+}

@@ -1,0 +1,421 @@
+// The rider: a skier built from shaped pieces (puffy jacket, baggy pants, helmet, goggles, twin-tip skis, poles),
+// posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
+// Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
+import * as THREE from 'three';
+import { clamp, lerp, damp } from './util.js';
+
+const Y = new THREE.Vector3(0, 1, 0);
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
+const m4 = new THREE.Matrix4();
+
+export const DEFAULT_LOOK = {
+  skin: '#c98d68',
+  jacket: { color: '#2b8c8a', color2: '#16191f', style: 'puffy' },
+  pants: { color: '#2a3140', style: 'baggy' },
+  helmet: { color: '#1c1e22', style: 'helmet' },
+  goggles: { frame: '#e9ecef', lens: 'silver' },
+  gloves: { color: '#15171b' },
+  skis: { top: '#e8402e', base: '#16181c', accent: '#ffffff', pattern: 'stripe', label: 'FÖNN' },
+  poles: { color: '#b9c0c9' },
+};
+
+// ------------------------------------------------------------------ geometry helpers
+function lathe(points, seg = 18) {
+  const g = new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r), y)), seg);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** a limb along +y from 0 to len, with puffy baffles */
+function puffyLimb(len, r0, r1, baffles = 0, puff = 0, seg = 18) {
+  const pts = [[0.0005, -r0 * 0.6]];
+  const n = Math.max(10, baffles * 6);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const end = Math.sin(Math.min(1, Math.min(t, 1 - t) * 6 + 0.25) * Math.PI / 2);
+    const b = baffles ? 1 + puff * (0.5 - 0.5 * Math.cos(Math.PI * 2 * t * baffles)) : 1;
+    pts.push([lerp(r0, r1, t) * b * (0.82 + 0.18 * end), t * len]);
+  }
+  pts.push([0.0005, len + r1 * 0.6]);
+  return lathe(pts, seg);
+}
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+export function skiTexture(sk) {
+  return canvasTex(64, 512, (g, w, h) => {
+    g.fillStyle = sk.top; g.fillRect(0, 0, w, h);
+    g.fillStyle = sk.accent;
+    g.strokeStyle = sk.accent;
+    const p = sk.pattern;
+    if (p === 'stripe') { g.fillRect(w * 0.42, 0, w * 0.16, h); }
+    else if (p === 'chevron') { g.lineWidth = 6; for (let y = 40; y < h; y += 46) { g.beginPath(); g.moveTo(6, y + 18); g.lineTo(w / 2, y); g.lineTo(w - 6, y + 18); g.stroke(); } }
+    else if (p === 'peaks') { g.beginPath(); g.moveTo(0, h * 0.75); for (let i = 0; i <= 8; i++) g.lineTo(w * (i % 2 ? 0.9 : 0.1), h * (0.75 - i * 0.065)); g.lineTo(w, h * 0.2); g.lineTo(w, h * 0.78); g.closePath(); g.globalAlpha = 0.85; g.fill(); g.globalAlpha = 1; }
+    else if (p === 'flakes') { for (let i = 0; i < 26; i++) { const x = (i * 37) % w, y = (i * 97) % h; g.beginPath(); g.arc(x, y, 3 + (i % 3) * 2, 0, 7); g.fill(); } }
+    else if (p === 'fade') { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, sk.top); gr.addColorStop(0.5, sk.accent); gr.addColorStop(1, sk.top); g.fillStyle = gr; g.fillRect(0, 0, w, h); }
+    else if (p === 'split') { g.fillRect(0, 0, w / 2, h); }
+    // tip and tail caps
+    g.fillStyle = sk.base; g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10);
+    // brand and model name
+    g.save(); g.translate(w / 2, h * 0.62); g.rotate(-Math.PI / 2);
+    g.font = '900 italic 30px "Permanent Marker", Impact, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = p === 'stripe' || p === 'split' ? sk.base : sk.accent;
+    g.globalAlpha = 0.95;
+    g.fillText(sk.label || 'FÖNN', 0, 0);
+    g.restore();
+  });
+}
+
+function skiGeometry(L = 1.78, waist = 0.1, tipW = 0.13, rise = 0.075) {
+  const N = 48, T = 0.017;
+  const pos = [], uv = [], idx = [];
+  const half = L / 2;
+  const prof = [];
+  for (let i = 0; i <= N; i++) {
+    const z = -half + (L * i) / N;
+    const a = Math.abs(z) / half;
+    let w = waist + (tipW - waist) * a * a;
+    const capStart = half - 0.13;
+    if (Math.abs(z) > capStart) { const q = (Math.abs(z) - capStart) / 0.13; w *= Math.sqrt(Math.max(0.02, 1 - q * q)); }
+    const r = Math.max(0, (Math.abs(z) - (half - 0.32)) / 0.32);
+    const y = rise * r * r;
+    prof.push({ z, w, y });
+  }
+  // top (group 0) then base + sides (group 1)
+  for (const p of prof) { pos.push(p.w / 2, p.y + T, p.z, -p.w / 2, p.y + T, p.z); uv.push(0, (p.z + half) / L, 1, (p.z + half) / L); }
+  for (let i = 0; i < N; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const topCount = idx.length;
+  const b0 = pos.length / 3;
+  for (const p of prof) { pos.push(p.w / 2, p.y, p.z, -p.w / 2, p.y, p.z); uv.push(0, 0, 1, 0); }
+  for (let i = 0; i < N; i++) { const a = b0 + i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  // sides
+  for (let i = 0; i < N; i++) {
+    const t0 = i * 2, t1 = t0 + 2, bb0 = b0 + i * 2, bb1 = bb0 + 2;
+    idx.push(t0, t1, bb0, bb0, t1, bb1);
+    idx.push(t0 + 1, bb0 + 1, t1 + 1, bb0 + 1, bb1 + 1, t1 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.addGroup(0, topCount, 0);
+  g.addGroup(topCount, idx.length - topCount, 1);
+  g.computeVertexNormals();
+  return g;
+}
+
+// shared geometries (built once)
+let G = null;
+function geos() {
+  if (G) return G;
+  G = {
+    torso: (() => {
+      const pts = [[0.0005, -0.2], [0.15, -0.19], [0.185, -0.16], [0.19, -0.1]];
+      const n = 16;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, y = -0.1 + t * 0.62;
+        const base = lerp(0.172, 0.2, Math.sin(t * Math.PI * 0.9));
+        const puff = 1 + 0.06 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * t * 5));
+        pts.push([base * puff, y]);
+      }
+      pts.push([0.17, 0.57], [0.12, 0.62], [0.07, 0.64], [0.0005, 0.645]);
+      const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return g;
+    })(),
+    shell: (() => {
+      const pts = [[0.0005, -0.2], [0.17, -0.19], [0.18, -0.12], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
+      const g = lathe(pts, 28); g.scale(1.1, 1, 0.78); return g;
+    })(),
+    band: (() => { const g = new THREE.CylinderGeometry(0.204, 0.202, 0.12, 28, 1, true); g.scale(1.12, 1, 0.8); return g; })(),
+    collar: lathe([[0.09, 0], [0.098, 0.03], [0.096, 0.1], [0.088, 0.15], [0.07, 0.152], [0.07, 0.01]], 22),
+    zip: new THREE.BoxGeometry(0.008, 0.62, 0.006),
+    pelvis: (() => { const g = new THREE.SphereGeometry(0.15, 20, 14); g.scale(1.22, 0.85, 0.95); return g; })(),
+    upperArm: puffyLimb(0.29, 0.066, 0.058, 3, 0.12),
+    foreArm: puffyLimb(0.26, 0.058, 0.055, 3, 0.1),
+    upperArmShell: puffyLimb(0.29, 0.058, 0.05),
+    foreArmShell: puffyLimb(0.26, 0.05, 0.05),
+    thigh: puffyLimb(0.46, 0.092, 0.08, 0, 0),
+    shin: puffyLimb(0.43, 0.078, 0.092, 0, 0),
+    thighSlim: puffyLimb(0.46, 0.08, 0.066),
+    shinSlim: puffyLimb(0.43, 0.064, 0.074),
+    glove: (() => { const g = new THREE.SphereGeometry(0.05, 14, 10); g.scale(0.9, 1.35, 0.95); g.translate(0, 0.035, 0); return g; })(),
+    cuff: puffyLimb(0.06, 0.05, 0.052),
+    boot: (() => { const g = new THREE.BoxGeometry(0.115, 0.17, 0.31, 2, 2, 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (y > 0) p.setZ(i, z * 0.75 - 0.02); } g.computeVertexNormals(); g.translate(0, 0.085, 0.02); return g; })(),
+    head: (() => { const g = new THREE.SphereGeometry(0.1, 24, 18); g.scale(0.92, 1.08, 1); return g; })(),
+    helmet: (() => { const g = new THREE.SphereGeometry(0.128, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.58); g.scale(1, 1.02, 1.12); g.translate(0, 0.02, -0.005); return g; })(),
+    beanie: (() => { const g = new THREE.SphereGeometry(0.118, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55); g.scale(1, 1.15, 1.06); g.translate(0, 0.02, 0); return g; })(),
+    pom: new THREE.SphereGeometry(0.035, 10, 8),
+    gogFrame: (() => { const g = new THREE.CylinderGeometry(0.123, 0.123, 0.075, 30, 1, true, -1.15, 2.3); g.scale(1, 1, 1.1); return g; })(),
+    gogLens: (() => { const g = new THREE.CylinderGeometry(0.128, 0.128, 0.062, 30, 1, true, -1.05, 2.1); g.scale(1, 1, 1.12); return g; })(),
+    strap: (() => { const g = new THREE.CylinderGeometry(0.131, 0.131, 0.034, 30, 1, true); g.scale(1, 1, 1.1); return g; })(),
+    ski: skiGeometry(),
+    binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
+    pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
+    grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
+    basket: (() => { const g = new THREE.CylinderGeometry(0.042, 0.042, 0.008, 14); g.translate(0, -1.02, 0); return g; })(),
+  };
+  return G;
+}
+
+const LENS = {
+  silver: { color: '#c7d0da', irid: 0.6 }, gold: { color: '#e0a531', irid: 0.9 }, blue: { color: '#3a7bd5', irid: 1 },
+  red: { color: '#d63a2c', irid: 0.9 }, green: { color: '#2fa36b', irid: 0.8 }, smoke: { color: '#3a3d44', irid: 0.3 }, rose: { color: '#e889a8', irid: 0.8 },
+};
+
+// ------------------------------------------------------------------ the rider
+export class Skier {
+  constructor(look = DEFAULT_LOOK, { shadows = true } = {}) {
+    this.root = new THREE.Group();
+    this.body = new THREE.Group();
+    this.root.add(this.body);
+    this.mats = {};
+    this.parts = {};
+    this.shadows = shadows;
+    this._build();
+    this.setLook(look);
+    // pose state (smoothed)
+    this.p = { crouch: 0.25, lean: 0, twist: 0, side: 0, tuck: 0, legTuck: 0, spread: 0.13, armL: null, armR: null, mode: 'ski', skiPitch: 0, skiYaw: 0, skiRoll: 0, head: 0, poleSwing: 0, flail: 0 };
+    this.target = { ...this.p };
+    this.t = 0;
+  }
+
+  _mat(key, opts, Phys = THREE.MeshStandardMaterial) {
+    const m = new Phys(opts);
+    this.mats[key] = m;
+    return m;
+  }
+
+  _build() {
+    const g = geos();
+    const M = {
+      jacket: this._mat('jacket', { roughness: 0.62, sheen: 0.6, sheenRoughness: 0.45, sheenColor: new THREE.Color('#ffffff') }, THREE.MeshPhysicalMaterial),
+      jacket2: this._mat('jacket2', { roughness: 0.6, sheen: 0.5, sheenRoughness: 0.5 }, THREE.MeshPhysicalMaterial),
+      pants: this._mat('pants', { roughness: 0.78, sheen: 0.4, sheenRoughness: 0.6 }, THREE.MeshPhysicalMaterial),
+      skin: this._mat('skin', { roughness: 0.6 }),
+      helmet: this._mat('helmet', { roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 }, THREE.MeshPhysicalMaterial),
+      frame: this._mat('frame', { roughness: 0.4 }),
+      lens: this._mat('lens', { roughness: 0.06, metalness: 0.9, iridescence: 0.8, iridescenceIOR: 1.6, side: THREE.DoubleSide, envMapIntensity: 1.4 }, THREE.MeshPhysicalMaterial),
+      strap: this._mat('strap', { roughness: 0.8, color: '#202226' }),
+      glove: this._mat('glove', { roughness: 0.7 }),
+      boot: this._mat('boot', { roughness: 0.45, color: '#c9ced6' }),
+      skiTop: this._mat('skiTop', { roughness: 0.35, metalness: 0.05 }, THREE.MeshPhysicalMaterial),
+      skiBase: this._mat('skiBase', { roughness: 0.5 }),
+      binding: this._mat('binding', { roughness: 0.35, metalness: 0.4, color: '#e7e9ec' }),
+      pole: this._mat('pole', { roughness: 0.3, metalness: 0.7 }),
+      grip: this._mat('grip', { roughness: 0.8, color: '#121316' }),
+      zip: this._mat('zip', { roughness: 0.4, metalness: 0.5, color: '#16181c' }),
+    };
+    M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15;
+    const add = (name, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; m.receiveShadow = false; this.body.add(m); this.parts[name] = m; return m; };
+    add('torso', g.torso, M.jacket);
+    add('band', g.band, M.jacket2);
+    add('collar', g.collar, M.jacket);
+    add('zip', g.zip, M.zip);
+    add('pelvis', g.pelvis, M.pants);
+    for (const s of ['L', 'R']) {
+      add('ua' + s, g.upperArm, M.jacket);
+      add('fa' + s, g.foreArm, M.jacket);
+      add('cuff' + s, g.cuff, M.jacket2);
+      add('hand' + s, g.glove, M.glove);
+      add('th' + s, g.thigh, M.pants);
+      add('sh' + s, g.shin, M.pants);
+      add('boot' + s, g.boot, M.boot);
+      const ski = add('ski' + s, g.ski, [M.skiTop, M.skiBase]);
+      const b = new THREE.Mesh(g.binding, M.binding); b.castShadow = this.shadows; ski.add(b);
+      const pole = new THREE.Group();
+      for (const [geo, mat] of [[g.pole, M.pole], [g.grip, M.grip], [g.basket, M.grip]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; pole.add(m); }
+      this.body.add(pole); this.parts['pole' + s] = pole;
+    }
+    const head = new THREE.Group();
+    this.body.add(head); this.parts.head = head;
+    const hm = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; head.add(m); return m; };
+    hm(g.head, M.skin);
+    this.parts.helmet = hm(g.helmet, M.helmet);
+    this.parts.beanie = hm(g.beanie, M.helmet);
+    this.parts.pom = hm(g.pom, M.jacket2); this.parts.pom.position.set(0, 0.165, 0);
+    const fr = hm(g.gogFrame, M.frame); fr.position.set(0, 0.015, 0.004); fr.rotation.y = 0;
+    const ln = hm(g.gogLens, M.lens); ln.position.set(0, 0.015, 0.004);
+    const st = hm(g.strap, M.strap); st.position.set(0, 0.018, -0.003);
+    this.parts.gog = [fr, ln, st];
+  }
+
+  setLook(look) {
+    this.look = JSON.parse(JSON.stringify(look));
+    const L = this.look, M = this.mats, g = geos();
+    M.skin.color.set(L.skin);
+    M.jacket.color.set(L.jacket.color);
+    M.jacket.sheenColor.set(L.jacket.color).lerp(new THREE.Color('#ffffff'), 0.5);
+    M.jacket2.color.set(L.jacket.color2);
+    M.pants.color.set(L.pants.color);
+    M.helmet.color.set(L.helmet.color);
+    M.frame.color.set(L.goggles.frame);
+    const lens = LENS[L.goggles.lens] || LENS.silver;
+    M.lens.color.set(lens.color); M.lens.iridescence = lens.irid;
+    M.glove.color.set(L.gloves.color);
+    M.pole.color.set(L.poles.color);
+    if (M.skiTop.map) M.skiTop.map.dispose();
+    M.skiTop.map = skiTexture(L.skis);
+    M.skiTop.needsUpdate = true;
+    M.skiBase.color.set(L.skis.base);
+    const puffy = L.jacket.style !== 'shell';
+    this.parts.torso.geometry = puffy ? g.torso : g.shell;
+    this.parts.band.visible = L.jacket.style !== 'plain';
+    for (const s of ['L', 'R']) {
+      this.parts['ua' + s].geometry = puffy ? g.upperArm : g.upperArmShell;
+      this.parts['fa' + s].geometry = puffy ? g.foreArm : g.foreArmShell;
+      const slim = L.pants.style === 'slim';
+      this.parts['th' + s].geometry = slim ? g.thighSlim : g.thigh;
+      this.parts['sh' + s].geometry = slim ? g.shinSlim : g.shin;
+    }
+    const beanie = L.helmet.style === 'beanie';
+    this.parts.helmet.visible = !beanie;
+    this.parts.beanie.visible = beanie;
+    this.parts.pom.visible = beanie;
+  }
+
+  setEnv(env) { this.mats.lens.envMap = env; this.mats.helmet.envMap = env; this.mats.skiTop.envMap = env; this.mats.lens.needsUpdate = true; }
+
+  // ------------------------------------------------------------------ posing
+  static ik(A, T, l1, l2, pole, out) {
+    v1.subVectors(T, A);
+    let d = v1.length();
+    const maxD = l1 + l2 - 0.002, minD = Math.abs(l1 - l2) + 0.01;
+    if (d < 1e-5) v1.set(0, -1, 0), d = minD;
+    v1.divideScalar(d);
+    d = clamp(d, minD, maxD);
+    const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    v2.copy(pole).addScaledVector(v1, -pole.dot(v1));
+    if (v2.lengthSq() < 1e-6) v2.set(0, 0, 1).addScaledVector(v1, -v1.z);
+    v2.normalize();
+    out.mid.copy(A).addScaledVector(v1, a).addScaledVector(v2, h);
+    out.end.copy(A).addScaledVector(v1, d);
+    return out;
+  }
+
+  static seg(mesh, P, Q, len) {
+    mesh.position.copy(P);
+    v3.subVectors(Q, P);
+    const d = v3.length();
+    mesh.quaternion.setFromUnitVectors(Y, v3.divideScalar(d || 1));
+    mesh.scale.set(1, len ? d / len : 1, 1);
+  }
+
+  /** set the pose the rider eases toward */
+  pose(t) { Object.assign(this.target, t); }
+
+  update(dt, snap = false) {
+    const p = this.p, t = this.target;
+    const k = snap ? 1e3 : 14;
+    for (const key of ['crouch', 'lean', 'twist', 'side', 'legTuck', 'spread', 'skiPitch', 'skiYaw', 'skiRoll', 'head', 'poleSwing', 'flail']) p[key] = damp(p[key], t[key] ?? p[key], key === 'legTuck' || key === 'skiPitch' || key === 'skiYaw' ? k * 0.75 : k, dt);
+    p.mode = t.mode;
+    for (const s of ['armL', 'armR']) {
+      if (t[s]) { if (!p[s] || snap) p[s] = t[s].clone(); else p[s].lerp(t[s], 1 - Math.exp(-k * dt)); } else p[s] = null;
+    }
+    this.t += dt;
+    this._apply();
+  }
+
+  _apply() {
+    const p = this.p, P = this.parts;
+    const lobby = p.mode === 'lobby', lift = p.mode === 'lift';
+    const c = p.crouch;
+    // feet (ankle points) and hips
+    const footY = 0.1 + p.legTuck * 0.5;
+    const footZ = p.legTuck * 0.08;
+    const hipY = lerp(0.98, 0.6, c) - p.legTuck * 0.06;
+    const hipZ = -0.1 * c - 0.04 + p.lean * 0.25 + p.legTuck * -0.05;
+    const hip = v4.set(p.side * 0.12, hipY, hipZ);
+    const hipC = hip.clone();
+    const spineFwd = 0.18 + c * 0.75 + p.lean * 0.6 + (lift ? -0.25 : 0);
+    // torso basis
+    const tw = p.twist;
+    const up = new THREE.Vector3(Math.sin(p.side * 0.6) * 0.3, Math.cos(spineFwd), Math.sin(spineFwd)).normalize();
+    const fwd0 = new THREE.Vector3(Math.sin(tw), 0, Math.cos(tw));
+    const right = new THREE.Vector3().crossVectors(fwd0, up).normalize(); // points to the rider's right (-x when untwisted)
+    const fwd = new THREE.Vector3().crossVectors(up, right).normalize();
+    m4.makeBasis(right.clone().negate(), up, fwd);
+    for (const n of ['torso', 'band', 'zip', 'collar']) { P[n].position.copy(hipC); P[n].quaternion.setFromRotationMatrix(m4); }
+    P.band.position.addScaledVector(up, 0.24);
+    P.zip.position.addScaledVector(up, 0.27).addScaledVector(fwd, 0.162);
+    P.collar.position.addScaledVector(up, 0.54);
+    P.pelvis.position.copy(hipC).addScaledVector(up, -0.04);
+    P.pelvis.quaternion.setFromRotationMatrix(m4);
+    const chest = hipC.clone().addScaledVector(up, 0.5);
+    const neck = hipC.clone().addScaledVector(up, 0.66);
+    // head: stays more upright than the spine so the rider looks ahead
+    const head = P.head;
+    head.position.copy(neck).addScaledVector(up, 0.06).add(new THREE.Vector3(0, 0.07, 0));
+    head.rotation.set(-spineFwd * 0.55 + (lift ? 0.1 : 0), tw * 0.6 + p.head, 0, 'YXZ');
+    // legs
+    const ikOut = { mid: new THREE.Vector3(), end: new THREE.Vector3() };
+    for (const [s, sx] of [['L', 1], ['R', -1]]) {
+      const hj = hipC.clone().addScaledVector(right, -sx * 0.095).addScaledVector(up, -0.05);
+      const foot = new THREE.Vector3(sx * p.spread, footY, footZ);
+      if (lobby) foot.set(sx * 0.13, 0.1, 0);
+      const pole = new THREE.Vector3(sx * 0.12, 0, 1);
+      Skier.ik(hj, foot, 0.46, 0.44, pole, ikOut);
+      Skier.seg(P['th' + s], hj, ikOut.mid, 0.46);
+      Skier.seg(P['sh' + s], ikOut.mid, ikOut.end, 0.43);
+      const boot = P['boot' + s];
+      boot.position.copy(ikOut.end).add(new THREE.Vector3(0, -0.1, 0));
+      boot.rotation.set(p.skiPitch, p.skiYaw * sx, p.skiRoll * sx);
+      const ski = P['ski' + s];
+      if (lobby) {
+        // skis held upright at the rider's right side
+        ski.position.set(-0.37 + (s === 'L' ? 0.03 : 0), 0.9, s === 'L' ? 0.13 : 0.1);
+        ski.rotation.set(Math.PI / 2 + 0.04, s === 'L' ? 0.05 : -0.05, Math.PI + 0.06, 'ZYX');
+      } else {
+        ski.position.copy(boot.position);
+        ski.rotation.copy(boot.rotation);
+      }
+    }
+    // arms
+    for (const [s, sx] of [['L', 1], ['R', -1]]) {
+      const sh = chest.clone().addScaledVector(right, -sx * 0.205).addScaledVector(up, 0.06);
+      let hand;
+      const custom = s === 'L' ? p.armL : p.armR;
+      if (custom) hand = custom.clone();
+      else if (lobby) hand = s === 'R' ? new THREE.Vector3(-0.33, 1.05, 0.12) : new THREE.Vector3(0.3, 0.88, 0.12);
+      else if (lift) hand = s === 'L' ? new THREE.Vector3(0.05, 1.35 - c * 0.2, 0.28) : new THREE.Vector3(-0.3, 0.72, 0.18);
+      else {
+        const sw = p.poleSwing * (s === 'L' ? 1 : -1);
+        hand = hipC.clone().addScaledVector(right, -sx * (0.3 + p.flail * 0.4)).addScaledVector(up, 0.12 + p.flail * 0.6).addScaledVector(fwd, 0.32 + sw * 0.12);
+        hand.y += p.flail * 0.2;
+      }
+      const elbowPole = new THREE.Vector3(sx * 0.8, -0.6, -0.5).applyAxisAngle(Y, tw);
+      Skier.ik(sh, hand, 0.29, 0.27, elbowPole, ikOut);
+      Skier.seg(P['ua' + s], sh, ikOut.mid, 0.29);
+      Skier.seg(P['fa' + s], ikOut.mid, ikOut.end, 0.26);
+      const handM = P['hand' + s];
+      v3.subVectors(ikOut.end, ikOut.mid).normalize();
+      handM.position.copy(ikOut.end);
+      handM.quaternion.setFromUnitVectors(Y, v3);
+      const cuff = P['cuff' + s];
+      cuff.position.copy(ikOut.end).addScaledVector(v3, -0.055);
+      cuff.quaternion.copy(handM.quaternion);
+      // pole hangs from the fist
+      const pl = P['pole' + s];
+      pl.position.copy(ikOut.end).addScaledVector(v3, 0.04);
+      if (lobby) {
+        pl.visible = s === 'L';
+        pl.rotation.set(0.05, 0, -0.04);
+        pl.position.set(0.31, 1.0, 0.16);
+      } else if (lift) {
+        pl.visible = s === 'R';
+        pl.rotation.set(-0.5, 0, 0.12);
+      } else {
+        pl.visible = true;
+        // pole tips trail behind and out, swinging forward for a pole plant
+        pl.rotation.set(0.62 - c * 0.2 - p.poleSwing * 0.5 + (custom ? -0.9 : 0), 0, sx * (0.2 + p.flail * 0.8), "XYZ");
+      }
+    }
+  }
+}
