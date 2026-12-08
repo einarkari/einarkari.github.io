@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=2';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=2';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=3';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=3';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -83,8 +83,9 @@ export class Rider {
     this.air = null; this.grind = null; this.lift = null;
     this.charge = 0; this.edge = 0; this.comp = 0;
     this.switch = false;
+    this.autoStop = false;
     this._groundQ();
-    if (this.o.tracks) this.o.tracks.reset();
+    if (this.o.tracks) this.o.tracks.cut();
   }
 
   get speed() { return this.vel.length(); }
@@ -146,6 +147,13 @@ export class Rider {
     let va = v.dot(f), vl = v.dot(l);
     const sp = Math.hypot(va, vl);
     if (va < -0.8) this.switch = true; else if (va > 0.8) this.switch = false;
+    // end of a run: a hockey stop, then stand still until the rider moves again
+    const userMove = inp.y > 0.3 || Math.abs(inp.x) > 0.3 || inp.jump;
+    if (this.autoStop && userMove && sp < 3) this.autoStop = false;
+    if (this.autoStop && !userMove) {
+      if (sp < 0.5) { v.set(0, 0, 0); this.pos.y = height(this.pos.x, this.pos.z); this.skid = damp(this.skid, 0, 6, dt); this.tuck = 0; this._groundQ(); return; }
+      inp = { ...inp, y: -1 };
+    }
     const braking = inp.y < -0.3, tuck = inp.y > 0.3;
     this.tuck = damp(this.tuck, tuck ? 1 : 0, 6, dt);
     // steering: a carved turn has a radius set by the ski's sidecut and edge angle
@@ -172,7 +180,7 @@ export class Rider {
       }
     }
     // snow friction (braking = hockey stop)
-    const mu = 0.034 + (1 - this.stats.speed) * 0.014 + (braking ? 0.6 : 0);
+    const mu = 0.034 + (1 - this.stats.speed) * 0.014 + (braking ? (this.autoStop ? 0.95 : 0.6) : 0);
     const fr = mu * G * Math.max(0.2, n.y) * dt;
     va = Math.abs(va) <= fr ? 0 : va - Math.sign(va) * fr;
     v.copy(f).multiplyScalar(va).addScaledVector(l, vl2);
@@ -449,42 +457,92 @@ export class Rider {
   // ------------------------------------------------------------------ bails
   bail(why = '') {
     if (this.state === 'crash') return;
+    const v = this.vel, sp = v.length();
     this.state = 'crash';
-    this.crashT = 0;
-    this.air = null; this.grind = null; this.charge = 0;
-    this.crashSpin = (Math.random() - 0.5) * 6;
-    if (this.o.onBail) this.o.onBail(why);
+    this.crashT = 0; this.crashRest = 0; this.crashWhy = why;
+    this.air = null; this.grind = null; this.charge = 0; this.autoStop = false;
+    // physics now follows the body's centre: a ball about 0.3 m round, 0.85 m above the feet
+    _c.set(0, 0.85, 0).applyQuaternion(this.q);
+    this.pos.add(_c);
+    // the fall sets the tumble: pitch over the direction of travel, plus some cartwheel and twist
+    const hv = _a.set(v.x, 0, v.z);
+    const hs = hv.length();
+    if (hs > 0.5) hv.divideScalar(hs); else hv.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    const pitchAxis = _b.crossVectors(UP, hv).normalize();
+    const r = () => Math.random() - 0.5;
+    this.crashW = new THREE.Vector3().addScaledVector(pitchAxis, clamp(hs * 0.32, 1.2, 9) * (Math.random() < 0.8 ? 1 : -1))
+      .addScaledVector(hv, r() * hs * 0.25).addScaledVector(UP, r() * 4);
+    this.ejected = sp > 9; // a hard fall pops the skis off
+    this.crashHits = 0;
+    if (this.o.onBail) this.o.onBail(why, { speed: sp, ejected: this.ejected });
     if (this.o.sound) this.o.sound.bail();
-    if (this.o.spray) this.o.spray.emit(this.pos, this.vel.clone().multiplyScalar(0.3), 40, 3, 3, 0.5);
+    if (this.o.spray) this.o.spray.emit(this.pos, this.vel.clone().multiplyScalar(0.3), 45, 3.5, 3, 0.3);
   }
 
   _crash(dt) {
     this.crashT += dt;
+    const R = 0.3;
+    const v = this.vel, w = this.crashW;
     const h = height(this.pos.x, this.pos.z);
-    const v = this.vel;
-    if (this.pos.y > h + 0.05) { v.y -= G * dt; }
-    else {
-      this.pos.y = h;
-      const n = normalAt(this.pos.x, this.pos.z, _n);
-      v.addScaledVector(n, -Math.min(0, v.dot(n)) * 1.0);
-      const sp = v.length();
-      const fr = Math.min(sp, 7 * dt);
-      if (sp > 0) v.multiplyScalar(1 - fr / sp);
+    const n = normalAt(this.pos.x, this.pos.z, _n, 0.3);
+    v.y -= G * dt;
+    v.multiplyScalar(1 - 0.004 * v.length() * dt);
+    const pen = (h + R / Math.max(0.3, n.y)) - this.pos.y;
+    let contact = false;
+    if (pen > -0.03) {
+      contact = true;
+      if (pen > 0) this.pos.y += pen;
+      const vn = v.dot(n);
+      if (vn < 0) {
+        // bounce a little on hard hits, and kick up snow
+        const rest = vn < -4 ? 0.25 : 0;
+        v.addScaledVector(n, -vn * (1 + rest));
+        if (vn < -2.5) {
+          this.crashHits++;
+          if (this.o.spray) this.o.spray.emit(this.pos, v.clone().multiplyScalar(0.25), 22, 2.5, 2.4, 0.28);
+          if (this.o.sound) this.o.sound.thump(Math.min(1, -vn / 10));
+          // the snow grabs the body: the tumble changes direction
+          w.multiplyScalar(0.7).add(_c.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(-vn * 0.5));
+        }
+      }
+      // sliding on snow: a body is much draggier than skis
+      const vt = _c.copy(v).addScaledVector(n, -v.dot(n));
+      const st = vt.length();
+      const dec = Math.min(st, (0.9 * G * n.y + 0.03 * st * st) * dt);
+      if (st > 0) v.addScaledVector(vt, -dec / st);
+      // rolling: spin follows the slide, and dies away
+      w.multiplyScalar(Math.exp(-(st < 3 ? 6 : 2.2) * dt));
+      _d.crossVectors(n, vt).multiplyScalar(0.6 / R);
+      if (st > 3) w.lerp(_d, 1 - Math.exp(-1.5 * dt));
     }
     this.pos.addScaledVector(v, dt);
-    const ph = Math.min(1, this.crashT * 2.5);
-    _q.setFromAxisAngle(UP, this.heading + this.crashSpin * this.crashT * 0.3);
-    _q2.setFromAxisAngle(_a.set(1, 0, 0), -1.35 * ph);
-    this.q.copy(_q).multiply(_q2);
-    if (this.crashT > 2.1) {
-      // back on your feet, facing down the hill
-      const n = normalAt(this.pos.x, this.pos.z, _n);
-      this.heading = Math.atan2(n.x, n.z);
-      if (Math.hypot(n.x, n.z) < 0.05) this.heading = 0;
+    // turn the body
+    const wl = w.length();
+    if (wl > 1e-4) { _q.setFromAxisAngle(_c.copy(w).divideScalar(wl), wl * dt); this.q.premultiply(_q); }
+    // once slow, settle flat on the snow, on your back, head uphill
+    const sp = v.length();
+    if (contact && sp < 2.5) {
+      const down = _a.set(-n.x, 0, -n.z); // uphill, flattened
+      if (down.lengthSq() < 1e-4) down.set(0, 0, -1);
+      down.addScaledVector(n, -down.dot(n)).normalize();
+      _m.makeBasis(_b.crossVectors(down, n).normalize(), down, n);
+      _q2.setFromRotationMatrix(_m);
+      this.q.slerp(_q2, 1 - Math.exp(-4 * dt));
+      this.crashRest += dt;
+    } else this.crashRest = 0;
+    this.crashSettled = contact && sp < 2.5;
+    if ((this.crashRest > 1.0 && this.crashT > 1.6) || this.crashT > 9) {
+      // back on your feet, facing across the hill and then down it
+      const n2 = normalAt(this.pos.x, this.pos.z, _n);
+      this.heading = Math.atan2(n2.x, n2.z);
+      if (Math.hypot(n2.x, n2.z) < 0.05) this.heading = 0;
       this.vel.set(0, 0, 0);
       this.pos.y = height(this.pos.x, this.pos.z);
       this.state = 'ground';
+      this.crashW = null;
       this._groundQ();
+      if (this.o.tracks) this.o.tracks.cut();
+      if (this.o.onRecover) this.o.onRecover();
     }
   }
 
@@ -494,7 +552,8 @@ export class Rider {
     this.state = 'lift';
     this.air = null; this.grind = null; this.charge = 0;
     this.vel.set(0, 0, 0);
-    if (this.o.tracks) this.o.tracks.reset();
+    this.autoStop = false;
+    if (this.o.tracks) this.o.tracks.cut();
   }
   _lift(dt) {
     const L = this.lift.L;
@@ -548,7 +607,8 @@ export class Rider {
     } else if (st === 'lift') {
       P.mode = 'lift'; P.crouch = 0.22;
     } else if (st === 'crash') {
-      P.crouch = 0.1; P.flail = 1; P.legTuck = 0.2;
+      if (this.crashSettled) { P.crouch = 0.05; P.flail = 0.12; P.legTuck = 0.05; P.spread = 0.2; }
+      else { P.crouch = 0.15; P.flail = 1; P.legTuck = 0.35; P.spread = 0.25; }
     }
     return P;
   }

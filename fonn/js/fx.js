@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 /** two ribbons of ski tracks that follow a rider */
 export class Tracks {
-  constructor(scene, max = 1600) {
+  constructor(scene, max = 7000) {
     this.max = max;
     this.lines = [0, 1].map(() => {
       const pos = new Float32Array(max * 2 * 3), col = new Float32Array(max * 2 * 4);
@@ -13,25 +13,27 @@ export class Tracks {
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
       g.setAttribute('color', new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage));
       g.setIndex(idx);
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
       m.frustumCulled = false;
       m.renderOrder = 1;
       scene.add(m);
       return { g, pos, col, n: 0, head: 0, last: null };
     });
   }
+  /** start a new line without erasing the old ones (respawns, lifts, crashes) */
+  cut() { for (const l of this.lines) l.last = null; }
   reset() { for (const l of this.lines) { l.n = 0; l.head = 0; l.last = null; l.col.fill(0); l.g.attributes.color.needsUpdate = true; } }
   /** add a point for ski i; side = unit vector across the ski; on = touching the snow; depth 0..1 */
   add(i, p, side, on, depth = 0.5) {
     const l = this.lines[i];
-    if (l.last && l.last.distanceToSquared(p) < 0.3 * 0.3 && on) return;
+    if (l.last && l.last.distanceToSquared(p) < 0.35 * 0.35 && on) return;
     const k = l.head;
-    const w = 0.055;
-    l.pos[k * 6] = p.x + side.x * w; l.pos[k * 6 + 1] = p.y + 0.025; l.pos[k * 6 + 2] = p.z + side.z * w;
-    l.pos[k * 6 + 3] = p.x - side.x * w; l.pos[k * 6 + 4] = p.y + 0.025; l.pos[k * 6 + 5] = p.z - side.z * w;
-    const a = on ? 0.22 + depth * 0.3 : 0;
+    const w = 0.07;
+    l.pos[k * 6] = p.x + side.x * w; l.pos[k * 6 + 1] = p.y + 0.05; l.pos[k * 6 + 2] = p.z + side.z * w;
+    l.pos[k * 6 + 3] = p.x - side.x * w; l.pos[k * 6 + 4] = p.y + 0.05; l.pos[k * 6 + 5] = p.z - side.z * w;
+    const a = on ? 0.6 + depth * 0.35 : 0;
     // the segment from the previous point is hidden after a break (jumps, teleports)
-    for (let j = 0; j < 2; j++) { const o = (k * 2 + j) * 4; l.col[o] = 0.62; l.col[o + 1] = 0.68; l.col[o + 2] = 0.78; l.col[o + 3] = a; }
+    for (let j = 0; j < 2; j++) { const o = (k * 2 + j) * 4; l.col[o] = 0.42; l.col[o + 1] = 0.5; l.col[o + 2] = 0.64; l.col[o + 3] = a; }
     if (!l.last || !on) for (let j = 0; j < 2; j++) l.col[(k * 2 + j) * 4 + 3] = 0;
     // the ring buffer wraps: never draw the quad that joins the newest point to the oldest
     const nk = (k + 1) % this.max;

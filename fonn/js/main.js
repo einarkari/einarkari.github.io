@@ -1,18 +1,18 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=2';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX } from './terrain.js?v=2';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=2';
-import { Skier } from './skier.js?v=2';
-import { Rider } from './rider.js?v=2';
-import { Tracks, Spray, Snowfall } from './fx.js?v=2';
-import { Input } from './input.js?v=2';
-import { Sound } from './audio.js?v=2';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=2';
-import { Account, cleanName } from './account.js?v=2';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=2';
-import { Thumbs } from './thumbs.js?v=2';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=2';
+import { PARKS, SUMMIT } from './parks.js?v=3';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=3';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=3';
+import { Skier } from './skier.js?v=3';
+import { Rider } from './rider.js?v=3';
+import { Tracks, Spray, Snowfall } from './fx.js?v=3';
+import { Input } from './input.js?v=3';
+import { Sound } from './audio.js?v=3';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=3';
+import { Account, cleanName } from './account.js?v=3';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=3';
+import { Thumbs } from './thumbs.js?v=3';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=3';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -678,7 +678,8 @@ function updateRemotes(dt) {
     _qa.set(A[3], A[4], A[5], A[6]).normalize(); _qb.set(B[3], B[4], B[5], B[6]).normalize();
     r.sk.root.quaternion.slerpQuaternions(_qa, _qb, k);
     const mode = MODES[B[10]] || 'ground', grab = GRAB_CODES[B[12]] || null;
-    const P = { mode: mode === 'lift' ? 'lift' : 'ski', crouch: (B[11] || 30) / 100, side: (B[13] || 0) / 100 * 0.45, twist: -(B[13] || 0) / 100 * 0.3, legTuck: mode === 'air' ? (grab ? 1 : 0.35) : 0, flail: mode === 'crash' ? 1 : mode === 'grind' ? 0.32 : 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0 };
+    if (mode === 'crash') r.sk.root.position.sub(_cv2.set(0, 0.85, 0).applyQuaternion(r.sk.root.quaternion));
+    const P = { mode: mode === 'lift' ? 'lift' : 'ski', crouch: (B[11] || 30) / 100, side: (B[13] || 0) / 100 * 0.45, twist: -(B[13] || 0) / 100 * 0.3, legTuck: mode === 'air' ? (grab ? 1 : 0.35) : 0, flail: mode === 'crash' ? (Math.hypot(B[7], B[8], B[9]) < 2.5 ? 0.12 : 1) : mode === 'grind' ? 0.32 : 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0 };
     if (grab) { const g = { mute: { armR: [0.12, 0.54, 0.34] }, safety: { armR: [-0.21, 0.55, 0.04] }, japan: { armR: [0.13, 0.6, 0.22], skiPitch: 0.55 }, tail: { armL: [0.17, 0.74, -0.38], skiPitch: -0.5 } }[grab]; if (g.armR) P.armR = new THREE.Vector3(...g.armR); if (g.armL) P.armL = new THREE.Vector3(...g.armL); P.skiPitch = g.skiPitch || 0; }
     r.sk.pose(P);
     r.sk.update(dt);
@@ -875,7 +876,63 @@ function onGrind(res) {
   addTrick(res.name, res.pts, false);
   challengeEvent({ type: 'grind', dist: res.dist });
 }
-function onBail(why) {
+// ---------------- yard sale: on a hard fall the skis come off and tumble down the hill on their own
+const yard = [];
+const _cv2 = new THREE.Vector3();
+function yardSale() {
+  clearYard();
+  me.root.updateMatrixWorld(true);
+  for (const s of ['L', 'R']) {
+    const src = me.parts['ski' + s];
+    const m = new THREE.Mesh(src.geometry, src.material);
+    m.castShadow = true;
+    src.getWorldPosition(m.position); src.getWorldQuaternion(m.quaternion);
+    const r = () => Math.random() - 0.5;
+    const vel = rider.vel.clone().multiplyScalar(0.55 + Math.random() * 0.3).add(new THREE.Vector3(r() * 4, 2.5 + Math.random() * 3, r() * 4));
+    const w = new THREE.Vector3(r() * 14, r() * 10, r() * 14);
+    W.scene.add(m);
+    yard.push({ m, vel, w, rest: false });
+    src.visible = false;
+  }
+}
+function clearYard() {
+  for (const y of yard) W.scene.remove(y.m);
+  yard.length = 0;
+  if (me) { me.parts.skiL.visible = true; me.parts.skiR.visible = true; }
+}
+const _yq = new THREE.Quaternion(), _yn = new THREE.Vector3(), _ym = new THREE.Matrix4(), _yf = new THREE.Vector3(), _yl = new THREE.Vector3();
+function updateYardSale(dt) {
+  if (!yard.length) return;
+  if (rider.state !== 'crash') { clearYard(); return; }
+  for (const y of yard) {
+    if (y.rest) continue;
+    const p = y.m.position, v = y.vel;
+    v.y -= 9.81 * dt;
+    p.addScaledVector(v, dt);
+    const h = height(p.x, p.z);
+    if (p.y < h + 0.03) {
+      p.y = h + 0.03;
+      const n = normalAt(p.x, p.z, _yn);
+      const vn = v.dot(n);
+      if (vn < 0) v.addScaledVector(n, -vn * (vn < -3 ? 1.3 : 1));
+      if (vn < -3 && spray) spray.emit(p, v.clone().multiplyScalar(0.2), 8, 1.5, 1.5, 0.22);
+      const sp = v.length();
+      v.multiplyScalar(Math.max(0, 1 - (sp > 0 ? (0.5 * 9.81 * dt) / sp : 1)));
+      y.w.multiplyScalar(Math.exp(-5 * dt));
+      // lie flat on the snow
+      _yf.set(0, 0, 1).applyQuaternion(y.m.quaternion); _yf.addScaledVector(n, -_yf.dot(n)).normalize();
+      _yl.crossVectors(n, _yf).normalize();
+      _ym.makeBasis(_yl, n, _yf); _yq.setFromRotationMatrix(_ym);
+      y.m.quaternion.slerp(_yq, 1 - Math.exp(-8 * dt));
+      if (sp < 0.2 && y.w.length() < 0.3) y.rest = true;
+    }
+    const wl = y.w.length();
+    if (wl > 1e-3) { _yq.setFromAxisAngle(_yn.copy(y.w).divideScalar(wl), wl * dt); y.m.quaternion.premultiply(_yq); }
+  }
+}
+
+function onBail(why, info = {}) {
+  if (info.ejected) yardSale();
   career.data.stats.bails++;
   if (combo) showTrick({ n: 'Bail!', p: why ? why : 'Combo lost', c: combo ? `${fmtInt(combo.pts)} lost` : '' }, true);
   else showTrick({ n: 'Bail!', p: why || '', c: '' }, true);
@@ -951,6 +1008,7 @@ function trackRun(dt) {
 }
 function finishRun() {
   bankCombo();
+  rider.autoStop = true; // hockey stop and stand at the bottom
   const r = run; run = null;
   const p = r.park;
   career.data.stats.runs++;
@@ -1073,8 +1131,11 @@ function ride(dt) {
   me.update(dt);
   me.root.position.copy(rider.pos);
   me.root.quaternion.copy(rider.q);
+  // in a crash the physics follows the body's centre, not the feet
+  if (rider.state === 'crash') me.root.position.sub(_cv2.set(0, 0.85, 0).applyQuaternion(rider.q));
+  updateYardSale(dt);
   // a hockey stop swings the skis across the hill
-  if (rider.state === 'ground' && rider.skid > 0.3 && inp.y < -0.3) {
+  if (rider.state === 'ground' && rider.skid > 0.3 && (inp.y < -0.3 || rider.autoStop)) {
     _qa.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, rider.skid * 0.9 * (rider.edge >= 0 ? 1 : -1));
     me.root.quaternion.premultiply(_qa);
   }
@@ -1265,7 +1326,7 @@ $('bigmap').addEventListener('click', e => { if (e.target === $('bigmap')) toggl
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
 let fpsT = 0, fpsN = 0;
-window.__fonn = { centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; } };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);

@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js?v=2';
+import { clamp, lerp, damp } from './util.js?v=3';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -166,10 +166,10 @@ function geos() {
   if (G) return G;
   G = {
     torso: (() => {
-      const pts = [[0.0005, -0.15], [0.15, -0.16], [0.198, -0.215], [0.2, -0.17], [0.19, -0.1]];
+      const pts = [[0.0005, -0.03], [0.15, -0.04], [0.198, -0.11], [0.2, -0.07], [0.19, -0.02]];
       const n = 16;
       for (let i = 0; i <= n; i++) {
-        const t = i / n, y = -0.1 + t * 0.62;
+        const t = i / n, y = -0.0 + t * 0.52;
         const base = lerp(0.172, 0.2, Math.sin(t * Math.PI * 0.9));
         const puff = 1 + 0.06 * (0.5 - 0.5 * Math.cos(Math.PI * 2 * t * 5));
         pts.push([base * puff, y]);
@@ -178,7 +178,7 @@ function geos() {
       const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return g;
     })(),
     shell: (() => {
-      const pts = [[0.0005, -0.15], [0.15, -0.16], [0.188, -0.215], [0.185, -0.15], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
+      const pts = [[0.0005, -0.03], [0.15, -0.04], [0.188, -0.11], [0.185, -0.05], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
       const g = lathe(pts, 28); g.scale(1.1, 1, 0.78); return g;
     })(),
     band: (() => { const g = new THREE.CylinderGeometry(0.204, 0.202, 0.12, 28, 1, true); g.scale(1.12, 1, 0.8); return g; })(),
@@ -207,6 +207,11 @@ function geos() {
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
+    shoulder: (() => { const g = new THREE.SphereGeometry(0.082, 18, 12); g.scale(1, 0.9, 1.05); return g; })(),
+    pantCuff: lathe([[0.075, 0.12], [0.088, 0.06], [0.1, 0.0], [0.094, -0.01], [0.07, 0.02]], 20),
+    thumb: (() => { const g = new THREE.CapsuleGeometry(0.016, 0.04, 4, 8); g.rotateZ(0.6); g.translate(0.035, 0.03, 0.02); return g; })(),
+    vent: new THREE.BoxGeometry(0.012, 0.006, 0.09),
+    patch: new THREE.PlaneGeometry(0.06, 0.035),
     hood: (() => { const g = new THREE.SphereGeometry(0.13, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); g.scale(1.05, 0.62, 0.78); g.rotateX(-0.5); return g; })(),
     gaiter: (() => { const g = new THREE.CylinderGeometry(0.097, 0.086, 0.15, 26, 1, true); g.scale(1, 1, 1.08); return g; })(),
     bootStrap: new THREE.BoxGeometry(0.128, 0.03, 0.22),
@@ -275,6 +280,9 @@ export class Skier {
     }
     M.sole = this._mat('sole', { roughness: 0.9, color: '#1a1b1f' });
     const torso = add('torso', g.torso, M.jacket);
+    // chest pocket zip and a small brand patch
+    const pz = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.006), M.zip); pz.position.set(-0.085, 0.36, 0.16); pz.rotation.z = -0.25; torso.add(pz);
+    const patch = new THREE.Mesh(g.patch, M.jacket2); patch.position.set(0.09, 0.38, 0.158); torso.add(patch);
     const hood = new THREE.Mesh(g.hood, M.jacket); hood.position.set(0, 0.585, -0.115); hood.castShadow = this.shadows;
     torso.add(hood); this.parts.hood = hood;
     add('band', g.band, M.jacket2);
@@ -282,10 +290,13 @@ export class Skier {
     add('zip', g.zip, M.zip);
     add('pelvis', g.pelvis, M.pants);
     for (const s of ['L', 'R']) {
+      add('shoulder' + s, g.shoulder, M.jacket);
+      add('pcuff' + s, g.pantCuff, M.pants);
       add('ua' + s, g.upperArm, M.jacket);
       add('fa' + s, g.foreArm, M.jacket);
       add('cuff' + s, g.cuff, M.jacket2);
-      add('hand' + s, g.glove, M.glove);
+      const hand = add('hand' + s, g.glove, M.glove);
+      const th = new THREE.Mesh(g.thumb, M.glove); th.castShadow = this.shadows; if (s === 'R') th.scale.x = -1; hand.add(th);
       add('th' + s, g.thigh, M.pants);
       add('sh' + s, g.shin, M.pants);
       const boot = add('boot' + s, g.boot, M.boot);
@@ -304,6 +315,8 @@ export class Skier {
     // neck gaiter pulled up over the chin, like most riders on a cold day
     this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.08, 0.002);
     this.parts.helmet = hm(g.helmet, M.helmet);
+    // vents across the top of the helmet
+    for (const vx of [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }
     this.parts.beanie = hm(g.beanie, M.helmet);
     this.parts.pom = hm(g.pom, M.jacket2); this.parts.pom.position.set(0, 0.165, 0);
     const fr = hm(g.gogFrame, M.frame); fr.position.set(0, 0.015, 0.004); fr.rotation.y = 0;
@@ -432,6 +445,9 @@ export class Skier {
       Skier.seg(P['sh' + s], ikOut.mid, ikOut.end, 0.43);
       const boot = P['boot' + s];
       boot.position.copy(ikOut.end).add(new THREE.Vector3(0, -0.1, 0));
+      const pc = P['pcuff' + s];
+      pc.position.copy(ikOut.end).add(v3.set(0, -0.02, 0));
+      pc.quaternion.setFromUnitVectors(Y, v3.subVectors(ikOut.mid, ikOut.end).normalize());
       boot.rotation.set(p.skiPitch, p.skiYaw * sx, p.skiRoll * sx);
       const ski = P['ski' + s];
       if (lobby) {
@@ -446,6 +462,8 @@ export class Skier {
     // arms
     for (const [s, sx] of [['L', 1], ['R', -1]]) {
       const sh = chest.clone().addScaledVector(right, -sx * 0.205).addScaledVector(up, 0.06);
+      P['shoulder' + s].position.copy(sh).addScaledVector(up, -0.01);
+      P['shoulder' + s].quaternion.setFromRotationMatrix(m4);
       let hand;
       const custom = s === 'L' ? p.armL : p.armR;
       if (custom) hand = custom.clone();

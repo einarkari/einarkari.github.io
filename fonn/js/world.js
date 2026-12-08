@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=2';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=2';
-import { rng, clamp, smooth, lerp } from './util.js?v=2';
+import { PARKS } from './parks.js?v=3';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=3';
+import { rng, clamp, smooth, lerp } from './util.js?v=3';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
