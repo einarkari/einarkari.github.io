@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA } from './terrain.js';
-import { rng, clamp, smooth, lerp } from './util.js';
+import { PARKS } from './parks.js?v=2';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=2';
+import { rng, clamp, smooth, lerp } from './util.js?v=2';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -63,21 +63,28 @@ export function pineGeometry(snowy = 1) {
   trunk.translate(0, 1.2, 0);
   paint(trunk, () => new THREE.Color('#3b2a20'));
   parts.push(trunk);
-  const layers = 5;
+  const layers = 6;
   for (let i = 0; i < layers; i++) {
     const t = i / (layers - 1);
-    const r = lerp(2.3, 0.7, t), h = lerp(3.2, 2.0, t), y = 1.4 + i * 1.55;
-    const cone = new THREE.ConeGeometry(r, h, 9, 2, true);
-    // droop the skirt so the branches hang
+    const r = lerp(2.4, 0.6, t), h = lerp(2.8, 1.9, t), y = 1.3 + i * 1.35;
+    const seg = 11;
+    const cone = new THREE.ConeGeometry(r, h, seg, 2, true);
+    // ragged branch tips that hang down under their snow
     const p = cone.attributes.position;
-    for (let k = 0; k < p.count; k++) if (p.getY(k) < -h / 2 + 0.01) p.setY(k, p.getY(k) - 0.35 + Math.sin(k * 2.3) * 0.12);
+    for (let k = 0; k < p.count; k++) {
+      const x = p.getX(k), z = p.getZ(k), yy = p.getY(k);
+      const ang = Math.atan2(z, x), rr = Math.hypot(x, z);
+      const tip = 1 + 0.22 * Math.sin(ang * 7 + i * 1.7) + 0.08 * Math.sin(ang * 13 + i);
+      if (yy < -h / 2 + 0.01) { p.setX(k, x * tip); p.setZ(k, z * tip); p.setY(k, yy - 0.3 - 0.25 * (tip - 1) * 2 + Math.sin(k * 2.3) * 0.08); }
+      else if (rr > 0.01) { const m = 1 + (tip - 1) * 0.4; p.setX(k, x * m); p.setZ(k, z * m); }
+    }
     cone.computeVertexNormals();
     cone.translate(0, y + h / 2, 0);
     const nrm = cone.attributes.normal, pos = cone.attributes.position;
     paint(cone, k => {
       const up = nrm.getY(k), rel = (pos.getY(k) - y) / h;
-      const s = clamp((up - 0.25) * 2.2 + rel * 0.6 - 0.15, 0, 1) * snowy;
-      return green.clone().lerp(green2, rel * 0.6).lerp(snow, s);
+      const s = clamp((up - 0.3) * 2.4 + rel * 0.5 - 0.1 + Math.sin(k * 1.9) * 0.12, 0, 1) * snowy;
+      return green.clone().lerp(green2, rel * 0.5 + Math.sin(k * 0.7) * 0.1).lerp(snow, s);
     });
     parts.push(cone);
   }
@@ -125,7 +132,8 @@ export class TreeGrid {
   }
 }
 
-export function liftLineX(p) { return p.cx + p.lift; }
+// the lift runs straight, outside the widest swing of its winding run
+export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p.offMin); }
 
 export function buildForest(scene, quality, grid) {
   const count = { low: 3500, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
@@ -174,7 +182,7 @@ export function buildForest(scene, quality, grid) {
   let b = 0;
   for (let i = 0; i < bc * 6 && b < bc; i++) {
     const side = r() < 0.5 ? -1 : 1;
-    const x = jib.cx + side * (jib.hw + 6 + r() * 40), z = jib.z0 - 20 + r() * (jib.L + 40);
+    const z = jib.z0 - 20 + r() * (jib.L + 40), x = centerX(jib, z) + side * (jib.hw + 6 + r() * 40);
     if (liftClear(x, z)) continue;
     const sc = 0.8 + r() * 0.5;
     q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, r() * 6.28);
@@ -279,6 +287,7 @@ export function buildVillage(scene, grid) {
 // ------------------------------------------------------------------ park furniture
 function kickerMesh(p, f, mat, dyeMat) {
   const sw = Math.max(1, f.hk * 0.7);
+  const cx0 = centerX(p, p.z0 + f.s);
   const nu = Math.ceil(f.L / 0.2), nd = Math.ceil((f.W + 2 * sw) / 0.25);
   const pos = [], idx = [], groom = [];
   const rows = nu + 2;
@@ -288,7 +297,7 @@ function kickerMesh(p, f, mat, dyeMat) {
     for (let j = 0; j <= nd; j++) {
       const d = f.d - f.W / 2 - sw + (j / nd) * (f.W + 2 * sw);
       const s = f.s + u;
-      const x = p.cx + d, z = p.z0 + s;
+      const x = cx0 + d, z = p.z0 + s;
       let y;
       if (back) y = height(x, z + 0.02, false) - 0.05;
       else y = profile(p, s) + kickerHeight(f, s - (u >= f.L ? 0.0001 : 0), d) + 0.012;
@@ -311,14 +320,14 @@ function kickerMesh(p, f, mat, dyeMat) {
   const lipY = profile(p, f.s + f.L) + f.hk;
   const dye = new THREE.Mesh(new THREE.BoxGeometry(f.W - 0.4, 0.03, 0.25), dyeMat);
   const ang = Math.atan2(profile(p, f.s + f.L) - profile(p, f.s + f.L + 1), 1);
-  dye.position.set(p.cx + f.d, lipY + 0.005, p.z0 + f.s + f.L - 0.14);
+  dye.position.set(cx0 + f.d, lipY + 0.005, p.z0 + f.s + f.L - 0.14);
   dye.rotation.x = -(f.theta * Math.PI / 180 - ang) ;
   const grp = new THREE.Group(); grp.add(mesh, dye);
   // knuckle line
   const ks = f.s + f.L + f.gap;
   const kn = new THREE.Mesh(new THREE.BoxGeometry(f.Wd - 1, 0.02, 0.35), dyeMat);
-  kn.position.set(p.cx + f.d, height(p.cx + f.d, p.z0 + ks) + 0.02, p.z0 + ks);
-  kn.rotation.x = Math.atan2(height(p.cx + f.d, p.z0 + ks + 0.5) - height(p.cx + f.d, p.z0 + ks - 0.5), 1);
+  kn.position.set(cx0 + f.d, height(cx0 + f.d, p.z0 + ks) + 0.02, p.z0 + ks);
+  kn.rotation.x = Math.atan2(height(cx0 + f.d, p.z0 + ks + 0.5) - height(cx0 + f.d, p.z0 + ks - 0.5), 1);
   grp.add(kn);
   return grp;
 }
@@ -372,17 +381,17 @@ function startGate(p, scene) {
   const w = Math.min(16, p.hw * 0.9);
   for (const sx of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 5.4, 10), postM);
-    post.position.set(p.cx + sx * w / 2, y + 2.4, p.z0 + 1.5); post.castShadow = true;
+    post.position.set(centerX(p, p.z0 + 1.5) + sx * w / 2, y + 2.4, p.z0 + 1.5); post.castShadow = true;
     g.add(post);
   }
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4.6), new THREE.MeshStandardMaterial({ map: signTexture(p.name, p.sub + ' · ' + p.level, p.color), roughness: 0.7, side: THREE.DoubleSide }));
-  banner.position.set(p.cx, y + 4.6, p.z0 + 1.5);
+  banner.position.set(centerX(p, p.z0 + 1.5), y + 4.6, p.z0 + 1.5);
   banner.rotation.y = Math.PI;
   g.add(banner);
   // flags down the sides of the start
   const fm = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.6, side: THREE.DoubleSide });
   for (let i = 0; i < 6; i++) for (const sx of [-1, 1]) {
-    const z = p.z0 + 14 + i * 14, x = p.cx + sx * (p.hw - 1.5);
+    const z = p.z0 + 14 + i * 14, x = centerX(p, z) + sx * (p.hw - 1.5);
     const gy = height(x, z);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 6), postM);
     pole.position.set(x, gy + 0.9, z);
@@ -405,7 +414,7 @@ export function buildParks(scene) {
       for (const sx of [-1, 1]) {
         const pts = [];
         for (let s = p.pipe.s0; s <= p.pipe.s0 + p.pipe.len; s += 2) {
-          const x = p.cx + sx * (p.pipe.F / 2 + p.pipe.R + 0.25);
+          const x = centerX(p, p.z0 + s) + sx * (p.pipe.F / 2 + p.pipe.R + 0.25);
           pts.push(new THREE.Vector3(x, height(x, p.z0 + s) + 0.03, p.z0 + s));
         }
         const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length, 0.06, 4), dye);

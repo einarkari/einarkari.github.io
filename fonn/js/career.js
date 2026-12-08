@@ -1,6 +1,6 @@
 // Gear catalogue, the daily shop, daily challenges and the player's saved progress.
-import { DEFAULT_LOOK } from './skier.js';
-import { rng } from './util.js';
+import { DEFAULT_LOOK } from './skier.js?v=2';
+import { rng } from './util.js?v=2';
 
 export const SLOTS = [
   { id: 'skis', name: 'Skis' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },

@@ -1,18 +1,18 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS } from './terrain.js';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js';
-import { Skier } from './skier.js';
-import { Rider } from './rider.js';
-import { Tracks, Spray, Snowfall } from './fx.js';
-import { Input } from './input.js';
-import { Sound } from './audio.js';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js';
-import { Account, cleanName } from './account.js';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js';
-import { Thumbs } from './thumbs.js';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js';
+import { PARKS, SUMMIT } from './parks.js?v=2';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX } from './terrain.js?v=2';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=2';
+import { Skier } from './skier.js?v=2';
+import { Rider } from './rider.js?v=2';
+import { Tracks, Spray, Snowfall } from './fx.js?v=2';
+import { Input } from './input.js?v=2';
+import { Sound } from './audio.js?v=2';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=2';
+import { Account, cleanName } from './account.js?v=2';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=2';
+import { Thumbs } from './thumbs.js?v=2';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=2';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -207,7 +207,7 @@ function buildMapRuns(sc) {
     const w = Math.max(14, p.hw * 0.9);
     for (let i = 0; i <= n; i++) {
       const z = p.z0 + (p.z1 - p.z0) * i / n;
-      for (const sd of [-1, 1]) { const x = p.cx + sd * w; pos.push(x, height(x, z) + 3, z); }
+      for (const sd of [-1, 1]) { const x = centerX(p, z) + sd * w; pos.push(x, height(x, z) + 3, z); }
       if (i < n) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
     }
     const geo = new THREE.BufferGeometry();
@@ -257,7 +257,7 @@ async function buildMountain() {
   await frame();
   minimapImg = bakeMinimap();
   // warm up the shaders so the first frames on the hill don't stutter
-  rider.spawn(PARKS[5].cx, PARKS[5].z0 + 10, 0);
+  rider.spawn(centerX(PARKS[5], PARKS[5].z0 + 10), PARKS[5].z0 + 10, 0);
   placeChase(true);
   renderer.compile(sc, W.camera);
   progress(1, 'Ready');
@@ -724,7 +724,7 @@ $('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.00017; m
 function parkAnchor(p) {
   if (p.id === 'summit') return new THREE.Vector3(SUMMIT.x, natural(SUMMIT.x, SUMMIT.z) + 30, SUMMIT.z);
   const s = p.L * ({ plumb: 0.5, bigair: 0.25, pipe: 0.4, slope: 0.3, jib: 0.4, yard: 0.4 }[p.id] || 0.35);
-  return new THREE.Vector3(p.cx, profile(p, s) + 22, p.z0 + s);
+  return new THREE.Vector3(centerX(p, p.z0 + s), profile(p, s) + 22, p.z0 + s);
 }
 let labelHTML = [];
 function renderParkLabels() {
@@ -822,7 +822,7 @@ let lastSpeedEvent = 0;
 function spawnAt(p) {
   const c = party.active && party.me ? party.me.color % 10 : 2;
   const dx = ((c % 5) - 2) * 3.2, dz = -Math.floor(c / 5) * 3.5;
-  if (p) rider.spawn(p.cx + dx, p.z0 + 10 + dz, 0); else rider.spawn(SUMMIT.x + dx, SUMMIT.z + dz, 0);
+  if (p) rider.spawn(centerX(p, p.z0 + 10) + dx, p.z0 + 10 + dz, 0); else rider.spawn(SUMMIT.x + dx, SUMMIT.z + dz, 0);
 }
 function parkById(id) { return PARKS.find(p => p.id === id) || null; }
 function goRide(parkId) {
@@ -1057,6 +1057,7 @@ function ride(dt) {
   // keys
   if (input.hit('Escape') || input.hit('KeyP')) { togglePause(); return; }
   if (input.hit('KeyR')) respawn();
+  if (input.hit('KeyM')) toggleBigMap();
   if (input.hit('KeyF')) { if (rider.state === 'lift') skipLift(); else if (summaryPark) rideLiftFromEnd(summaryPark, true); }
   const near = rider.state === 'ground' && rider.speed < 6 ? nearLift() : null;
   if (input.hit('KeyE')) {
@@ -1143,49 +1144,128 @@ addEventListener('keydown', e => {
   else if (e.code === 'Enter' && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
 });
 
-// ------------------------------------------------------------------ minimap
+// ------------------------------------------------------------------ trail map
+// One detailed map of the whole mountain is baked at load. The corner minimap shows a zoomed window of it that
+// follows you; M (or tapping the minimap) opens the full map with every park, lift and friend on it.
 const MAP = { x0: -1100, x1: 1100, z0: -200, z1: 2250 };
+const MAPPX = 1.6; // metres per baked pixel
 function bakeMinimap() {
-  const c = document.createElement('canvas'); c.width = 300; c.height = 340;
+  const W2 = Math.round((MAP.x1 - MAP.x0) / MAPPX), H2 = Math.round((MAP.z1 - MAP.z0) / MAPPX);
+  const c = document.createElement('canvas'); c.width = W2; c.height = H2;
   const g = c.getContext('2d');
-  const img = g.createImageData(300, 340);
-  const sx = (MAP.x1 - MAP.x0) / 300, sz = (MAP.z1 - MAP.z0) / 340;
-  const light = new THREE.Vector3(-0.4, 0.75, 0.5).normalize();
-  for (let j = 0; j < 340; j++) for (let i = 0; i < 300; i++) {
-    const x = MAP.x0 + i * sx, z = MAP.z0 + j * sz;
-    const h = height(x, z), hx = height(x + 4, z) - h, hz = height(x, z + 4) - h;
+  const img = g.createImageData(W2, H2);
+  const light = new THREE.Vector3(-0.45, 0.7, 0.55).normalize();
+  const st = 2; // sample every 2 px, fill 2x2
+  for (let j = 0; j < H2; j += st) for (let i = 0; i < W2; i += st) {
+    const x = MAP.x0 + i * MAPPX, z = MAP.z0 + j * MAPPX;
+    const h = natural(x, z), hx = natural(x + 4, z) - h, hz = natural(x, z + 4) - h;
     const n = new THREE.Vector3(-hx, 4, -hz).normalize();
-    const sh = clamp(n.dot(light), 0, 1);
-    const k = (j * 300 + i) * 4;
-    const alt = clamp(h / 800, 0, 1);
-    img.data[k] = 150 + sh * 100 - alt * 10; img.data[k + 1] = 160 + sh * 92 - alt * 8; img.data[k + 2] = 200 + sh * 55; img.data[k + 3] = 235;
+    const sh = clamp(n.dot(light), 0, 1), slope = 1 - n.y;
+    let r = 196 + sh * 58, gg = 206 + sh * 48, bb = 226 + sh * 29;
+    if (slope > 0.36) { const k = clamp((slope - 0.36) * 5, 0, 1) * 0.7; r = lerp(r, 70 + sh * 60, k); gg = lerp(gg, 72 + sh * 58, k); bb = lerp(bb, 80 + sh * 55, k); }
+    // contour lines every 50 m
+    if (Math.abs(((h + 1000) % 50) - 25) > 24.2) { r *= 0.86; gg *= 0.87; bb *= 0.9; }
+    for (let dj = 0; dj < st; dj++) for (let di = 0; di < st; di++) {
+      const k = ((j + dj) * W2 + i + di) * 4;
+      img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = bb; img.data[k + 3] = 255;
+    }
   }
   g.putImageData(img, 0, 0);
-  for (const p of PARKS) {
-    g.fillStyle = p.color + '88';
-    g.fillRect((p.cx - p.hw - MAP.x0) / sx, (p.z0 - MAP.z0) / sz, (p.hw * 2) / sx, p.L / sz);
-    g.strokeStyle = 'rgba(20,24,40,0.8)'; g.lineWidth = 1.5; g.setLineDash([3, 3]);
-    g.beginPath(); g.moveTo((liftLineX(p) - MAP.x0) / sx, (p.z1 - MAP.z0) / sz); g.lineTo((liftLineX(p) - MAP.x0) / sx, (p.z0 - MAP.z0) / sz); g.stroke();
-    g.setLineDash([]);
+  const X = x => (x - MAP.x0) / MAPPX, Z = z => (z - MAP.z0) / MAPPX;
+  // forest
+  for (const cell of trees.cells.values()) for (const t of cell) {
+    if (t[2] > 3) { g.fillStyle = 'rgba(112,72,48,0.95)'; g.fillRect(X(t[0]) - 4, Z(t[1]) - 3, 8, 6); } // chalets
+    else { g.fillStyle = t[2] < 0.3 ? 'rgba(120,110,90,0.5)' : 'rgba(30,64,48,0.6)'; g.beginPath(); g.arc(X(t[0]), Z(t[1]), 1.4, 0, 7); g.fill(); }
   }
-  g.fillStyle = 'rgba(70,60,50,0.8)';
-  g.fillRect((-420 - MAP.x0) / sx, (1985 - MAP.z0) / sz, 840 / sx, 225 / sz);
+  for (const p of PARKS) {
+    // the winding run
+    g.beginPath();
+    for (let z = p.z0; z <= p.z1; z += 6) g.lineTo(X(centerX(p, z) - p.hw), Z(z));
+    for (let z = p.z1; z >= p.z0; z -= 6) g.lineTo(X(centerX(p, z) + p.hw), Z(z));
+    g.closePath();
+    g.fillStyle = p.color + '55'; g.fill();
+    g.strokeStyle = p.color; g.lineWidth = 2; g.stroke();
+    // jumps: take-off and landing
+    for (const f of p.feats) {
+      const cx = centerX(p, p.z0 + f.s);
+      if (f.type === 'kick') {
+        g.fillStyle = '#ffffff'; g.fillRect(X(cx + f.d - f.W / 2), Z(p.z0 + f.s), f.W / MAPPX, f.L / MAPPX);
+        g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(X(cx + f.d - f.Wd / 2), Z(p.z0 + f.s + f.L + f.gap), f.Wd / MAPPX, f.landLen / MAPPX);
+      } else {
+        g.strokeStyle = '#20242e'; g.lineWidth = 2.2;
+        g.beginPath(); g.moveTo(X(cx + f.d), Z(p.z0 + f.s)); g.lineTo(X(cx + f.d), Z(p.z0 + f.s + f.len)); g.stroke();
+      }
+    }
+    if (p.pipe) { g.fillStyle = 'rgba(40,60,90,0.45)'; g.fillRect(X(centerX(p, p.z0 + p.pipe.s0) - p.pipe.F / 2 - p.pipe.R), Z(p.z0 + p.pipe.s0), (p.pipe.F + 2 * p.pipe.R) / MAPPX, p.pipe.len / MAPPX); }
+    // drag lift
+    g.strokeStyle = 'rgba(20,24,40,0.9)'; g.lineWidth = 2; g.setLineDash([6, 4]);
+    g.beginPath(); g.moveTo(X(liftLineX(p)), Z(p.z1 - 4)); g.lineTo(X(liftLineX(p)), Z(p.z0 + 6)); g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = '#20242e'; g.fillRect(X(liftLineX(p)) - 4, Z(p.z1 - 4) - 4, 8, 8); g.fillRect(X(liftLineX(p)) - 4, Z(p.z0 + 6) - 4, 8, 8);
+  }
   return c;
+}
+function drawNames(g, toPx, px) {
+  g.font = `700 ${px}px "Permanent Marker", sans-serif`; g.textAlign = 'center'; g.lineWidth = px * 0.28; g.lineJoin = 'round';
+  const label = (t, x, z, col) => { const [a, b] = toPx(x, z); g.strokeStyle = 'rgba(15,18,26,0.85)'; g.strokeText(t, a, b); g.fillStyle = col || '#fff'; g.fillText(t, a, b); };
+  for (const p of PARKS) label(p.name, centerX(p, p.z0), p.z0 - 14);
+  label('Toppurinn', SUMMIT.x - 60, SUMMIT.z - 30);
+  label('Þorpið', 0, 2030);
+}
+function drawRiders(g, toPx, scale) {
+  const dot = (x, z, col, r) => { const [px, py] = toPx(x, z); g.fillStyle = col; g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); g.stroke(); };
+  for (const r of remotes.values()) if (r.sk.root.visible) dot(r.sk.root.position.x, r.sk.root.position.z, r.color, 6 * scale);
+  // you: an arrow pointing where you're heading
+  const [px, py] = toPx(rider.pos.x, rider.pos.z);
+  const v = rider.vel, yaw = Math.hypot(v.x, v.z) > 1.5 ? Math.atan2(v.x, v.z) : rider.heading;
+  g.save(); g.translate(px, py); g.rotate(-yaw);
+  const k = 9 * scale;
+  g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2.2;
+  g.beginPath(); g.moveTo(0, k * 1.3); g.lineTo(k * 0.8, -k * 0.8); g.lineTo(0, -k * 0.3); g.lineTo(-k * 0.8, -k * 0.8); g.closePath(); g.fill(); g.stroke();
+  g.restore();
 }
 function drawMinimap() {
   const c = $('minimap'), g = c.getContext('2d');
-  g.clearRect(0, 0, 300, 340);
+  const Wc = c.width, Hc = c.height, span = 420; // metres across the minimap
+  const sc = Wc / (span / MAPPX);
+  const cx = (rider.pos.x - MAP.x0) / MAPPX, cz = (rider.pos.z - MAP.z0) / MAPPX + 40 / MAPPX; // look a bit ahead (downhill)
+  g.fillStyle = '#c9d3e2'; g.fillRect(0, 0, Wc, Hc);
+  g.save(); g.translate(Wc / 2, Hc / 2); g.scale(sc, sc); g.translate(-cx, -cz);
   g.drawImage(minimapImg, 0, 0);
-  const sx = (MAP.x1 - MAP.x0) / 300, sz = (MAP.z1 - MAP.z0) / 340;
-  const dot = (x, z, col, r = 5) => { g.fillStyle = col; g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.arc((x - MAP.x0) / sx, (z - MAP.z0) / sz, r, 0, 7); g.fill(); g.stroke(); };
-  for (const r of remotes.values()) if (r.sk.root.visible) dot(r.sk.root.position.x, r.sk.root.position.z, r.color, 4.5);
-  dot(rider.pos.x, rider.pos.z, '#ffffff', 6);
+  g.restore();
+  const mp = (x, z) => [Wc / 2 + ((x - MAP.x0) / MAPPX - cx) * sc, Hc / 2 + ((z - MAP.z0) / MAPPX - cz) * sc];
+  drawNames(g, mp, 26);
+  drawRiders(g, mp, 1.4);
+  if (!$('bigmap').hidden) drawBigMap();
 }
+const BIG = { x0: -760, x1: 640, z0: -120, z1: 2150 }; // the part of the map with all the parks
+function drawBigMap() {
+  const c = $('bigmapC'), g = c.getContext('2d');
+  const r = c.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+  if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+  const s = Math.min(c.width / (BIG.x1 - BIG.x0), c.height / (BIG.z1 - BIG.z0)); // px per metre
+  const ox = (c.width - (BIG.x1 - BIG.x0) * s) / 2, oy = (c.height - (BIG.z1 - BIG.z0) * s) / 2;
+  g.fillStyle = '#c9d3e2'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(minimapImg, (BIG.x0 - MAP.x0) / MAPPX, (BIG.z0 - MAP.z0) / MAPPX, (BIG.x1 - BIG.x0) / MAPPX, (BIG.z1 - BIG.z0) / MAPPX, ox, oy, (BIG.x1 - BIG.x0) * s, (BIG.z1 - BIG.z0) * s);
+  const mp = (x, z) => [ox + (x - BIG.x0) * s, oy + (z - BIG.z0) * s];
+  drawNames(g, mp, 17 * dpr);
+  // friends' names next to their dots
+  g.font = `700 ${12 * dpr}px "DM Sans", sans-serif`; g.textAlign = 'left';
+  for (const rm of remotes.values()) if (rm.sk.root.visible) { const [a, b] = mp(rm.sk.root.position.x, rm.sk.root.position.z); g.fillStyle = '#fff'; g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 3; g.strokeText(rm.name, a + 9 * dpr, b + 4 * dpr); g.fillText(rm.name, a + 9 * dpr, b + 4 * dpr); }
+  drawRiders(g, mp, 1.3 * dpr);
+}
+function toggleBigMap(show = $('bigmap').hidden) {
+  $('bigmap').hidden = !show;
+  if (show) drawBigMap();
+}
+$('minimap').addEventListener('click', () => toggleBigMap(true));
+$('bigmapX').onclick = () => toggleBigMap(false);
+$('bigmap').addEventListener('click', e => { if (e.target === $('bigmap')) toggleBigMap(false); });
 
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
 let fpsT = 0, fpsN = 0;
-window.__fonn = { get state() { return state; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; } };
+window.__fonn = { centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1197,8 +1277,8 @@ function loop(now) {
     L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });
     L.sk.update(dt);
     L.sk.root.rotation.y = Math.sin(L.t * 0.2) * 0.08;
-    L.camera.position.set(Math.sin(L.t * 0.07) * 0.25, 1.0, 6.6);
-    L.camera.lookAt(0, 1.12, 0);
+    if (!L.lockCam) L.camera.position.set(Math.sin(L.t * 0.07) * 0.25, 1.0, 6.6);
+    if (!L.lockCam) L.camera.lookAt(0, 1.12, 0);
     L.snow.update(dt, L.camera.position);
     renderer.render(L.scene, L.camera);
     return;

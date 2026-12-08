@@ -199,7 +199,13 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 @keyframes pop { from { transform: translateX(-50%) scale(.6) rotate(-4deg); opacity: 0; } to { transform: translateX(-50%) scale(1) rotate(0); opacity: 1; } }
 .trick.bail .n { color: #ff8a73; }
 .mini { position: absolute; left: calc(14px + var(--sl)); bottom: calc(14px + var(--sb)); display: flex; align-items: flex-end; gap: 12px; }
-.mini canvas { width: 150px; height: 170px; border-radius: 10px; background: rgba(21,24,33,0.6); border: 1px solid var(--line); }
+.mini canvas { pointer-events: auto; width: 210px; height: 210px; border-radius: 12px; background: rgba(21,24,33,0.6); border: 2px solid rgba(255,255,255,0.55); box-shadow: 0 6px 20px rgba(0,0,0,0.25); cursor: zoom-in; }
+#bigmap { position: absolute; inset: 0; background: rgba(12,14,20,0.55); display: flex; align-items: center; justify-content: center; z-index: 30; pointer-events: auto; }
+#bigmap[hidden] { display: none; }
+#bigmap .frame { position: relative; height: min(88vh, 150vw); aspect-ratio: 1400 / 2270; max-width: 94vw; border-radius: 14px; overflow: hidden; border: 2px solid rgba(255,255,255,0.6); box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
+#bigmap canvas { width: 100%; height: 100%; display: block; }
+#bigmap .close { position: absolute; right: 12px; top: 12px; background: rgba(21,24,33,0.9); color: #fff; }
+#bigmap .hint { position: absolute; left: 14px; top: 12px; color: #121318; font-size: 13px; font-weight: 700; background: rgba(255,255,255,0.8); padding: 4px 10px; border-radius: 6px; }
 .mini .alt .mk { font-size: 32px; text-shadow: 0 2px 0 rgba(0,0,0,0.3); }
 .mini .alt .caps { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 .liftui { position: absolute; left: 50%; bottom: calc(26px + var(--sb)); transform: translateX(-50%); width: min(560px, 88vw); pointer-events: auto; }
@@ -236,7 +242,7 @@ body.touch.riding #touch { display: block; }
 #touch .tjump { right: calc(30px + var(--sr)); bottom: calc(40px + var(--sb)); width: 110px; height: 110px; }
 #touch .tgrab { right: calc(156px + var(--sr)); bottom: calc(30px + var(--sb)); }
 #touch .tlift { right: calc(40px + var(--sr)); bottom: calc(170px + var(--sb)); width: 70px; height: 70px; font-size: 14px; }
-body.touch .mini canvas { width: 110px; height: 125px; }
+body.touch .mini canvas { width: 130px; height: 130px; }
 body.touch .mini { left: auto; right: calc(14px + var(--sr)); bottom: auto; top: calc(80px + var(--st)); flex-direction: row-reverse; }
 body.touch .liftui { bottom: calc(190px + var(--sb)); }
 
@@ -395,7 +401,8 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   <button class="btn menu" id="hudMenu"><span class="key">ESC</span> Menu</button>
   <div class="trick" id="trick"></div>
   <div class="feed" id="feed"></div>
-  <div class="mini"><canvas id="minimap" width="300" height="340"></canvas><div class="alt"><div class="mk" id="hudAlt">0 m</div><div class="caps" id="hudSpeed">0 km/h</div></div></div>
+  <div id="bigmap" hidden><div class="frame"><canvas id="bigmapC"></canvas><div class="hint">Trail map · M to close</div><button class="btn close" id="bigmapX">Close</button></div></div>
+  <div class="mini"><canvas id="minimap" width="420" height="420" title="Map (M)"></canvas><div class="alt"><div class="mk" id="hudAlt">0 m</div><div class="caps" id="hudSpeed">0 km/h</div></div></div>
   <div class="prompt" id="prompt" hidden></div>
   <div class="liftui" id="liftui" hidden>
     <div class="mk">Drag lift</div>
@@ -438,6 +445,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=1"></script>
+<script type="module" src="js/main.js?v=2"></script>
 </body>
 </html>

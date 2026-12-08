@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall } from './terrain.js';
-import { clamp, lerp, damp, wrapPi } from './util.js';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=2';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=2';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -161,7 +161,7 @@ export class Rider {
     if (!braking) va = (va >= 0 ? 1 : -1) * Math.sqrt(va * va + 0.88 * (vl * vl - vl2 * vl2));
     this.skid = damp(this.skid, braking ? Math.min(1, sp / 6) : clamp(Math.abs(vl) / 6, 0, 1), 8, dt);
     // skating: with W held and little speed, push off like a skater to get going on the flats
-    if (tuck && Math.abs(va) < 7 && !this.switch) va += 2.6 * dt * (1 - Math.abs(va) / 7);
+    if (tuck && Math.abs(va) < 9 && !this.switch) va += 3.4 * dt * (1 - Math.abs(va) / 9);
     // speed check before a jump: riders scrub to the speed the jump wants. Holding tuck means "send it".
     this.speedCheck = 0;
     if (!tuck && !braking) {
@@ -172,7 +172,7 @@ export class Rider {
       }
     }
     // snow friction (braking = hockey stop)
-    const mu = 0.045 + (1 - this.stats.speed) * 0.015 + (braking ? 0.6 : 0);
+    const mu = 0.034 + (1 - this.stats.speed) * 0.014 + (braking ? 0.6 : 0);
     const fr = mu * G * Math.max(0.2, n.y) * dt;
     va = Math.abs(va) <= fr ? 0 : va - Math.sign(va) * fr;
     v.copy(f).multiplyScalar(va).addScaledVector(l, vl2);
@@ -181,7 +181,7 @@ export class Rider {
     _c.addScaledVector(n, -_c.dot(n));
     v.addScaledVector(_c, dt);
     // air drag: upright, crouched, tucked
-    const cda = lerp(0.85, 0.3, this.tuck) * (1 - 0.1 * this.stats.speed) - this.charge * 0.15;
+    const cda = lerp(0.72, 0.2, this.tuck) * (1 - 0.1 * this.stats.speed) - this.charge * 0.15;
     const kd = 0.5 * 1.2 * cda / 80;
     v.multiplyScalar(1 - kd * v.length() * dt);
     // nearly stopped on the flat: settle
@@ -216,8 +216,10 @@ export class Rider {
 
   _takeoff(popped, fromRail = false) {
     this.state = 'air';
+    // still loading the pop when the lip threw you up: a release in the next moment still counts
+    const late = !popped && !fromRail && this.charge > 0.15 ? { c: this.charge, n: normalAt(this.pos.x, this.pos.z, new THREE.Vector3()) } : null;
     this.charge = 0;
-    this.air = { t: 0, yaw: 0, flip: 0, spinV: 0, flipV: 0, grab: null, grabTime: 0, bestGrab: null, bestGrabTime: 0, switch: this.switch, fromRail, popped, startY: this.pos.y, maxH: 0 };
+    this.air = { late, t: 0, yaw: 0, flip: 0, spinV: 0, flipV: 0, grab: null, grabTime: 0, bestGrab: null, bestGrabTime: 0, switch: this.switch, fromRail, popped, startY: this.pos.y, maxH: 0 };
     this.grind = null;
   }
 
@@ -252,6 +254,15 @@ export class Rider {
     a.t += dt;
     a.predT = (a.predT || 0) - dt;
     const v = this.vel;
+    if (a.late) {
+      if (a.t > 0.2) a.late = null;
+      else if (!inp.jump) {
+        const pv = (2.3 + 1.7 * a.late.c) * (0.85 + 0.3 * this.stats.pop) * 0.75 * (1 - a.t * 3);
+        v.addScaledVector(a.late.n, pv); v.y += pv * 0.15;
+        a.popped = true; a.late = null;
+        if (this.o.sound) this.o.sound.thump(0.2);
+      }
+    }
     v.y -= G * dt;
     v.multiplyScalar(1 - (0.5 * 1.2 * 0.6 / 80) * v.length() * dt);
     // out of the top of a pipe wall: the vertical lip sends riders straight up, so keep them over the wall
@@ -502,7 +513,7 @@ export class Rider {
   endLift() {
     const L = this.lift.L;
     // step off at the top and turn toward the park
-    const x = L.park.cx + Math.sign(L.park.lift) * 6, z = L.zTop + 6;
+    const z = L.zTop + 6, x = centerX(L.park, z) + Math.sign(L.park.lift) * 6;
     this.lift = null;
     this.spawn(x, z, 0);
     if (this.o.onLiftEnd) this.o.onLiftEnd(L);

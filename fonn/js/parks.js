@@ -1,4 +1,5 @@
-// The parks on Fannfell. Every park runs straight down the fall line (+z is downhill).
+// The parks on Fannfell. Each park runs down the fall line (+z is downhill) and winds left and right
+// between its features (terrain.js works out the bends; every jump and rail sits on a straight stretch).
 // s = metres from the top of the park, d = metres across it (+x). Heights of features are above the park's
 // groomed base line, so every rail and jump follows the slope it sits on.
 
@@ -9,18 +10,17 @@ export const PARKS = [
   {
     id: 'plumb', name: 'Lóðlína', sub: 'Plumb Line', cx: 40, z0: 120, z1: 1060, hw: 24, lift: 46,
     level: 'Expert', color: '#ff5a36',
-    blurb: 'Almost straight down from the summit shoulder. Seven big tables in a row on the steepest line on the mountain. Speed comes for free.',
+    blurb: 'Almost straight down from the summit shoulder. Six huge tables in a row on the steepest line on the mountain. Speed comes for free.',
     feats: [
-      kick(95, 0, 11, 30, 9, 23, 13), kick(215, 0, 12, 31, 9, 23, 13), kick(340, -2, 12, 31, 9, 23, 13),
-      kick(465, 2, 13, 32, 10, 28, 13), kick(600, 0, 13, 32, 10, 28, 13), kick(735, -2, 14, 33, 10, 28, 13),
-      kick(845, 0, 12, 30, 10, 23, 14),
+      kick(125, 0, 14, 32, 10, 30, 13), kick(250, 0, 15, 33, 11, 33, 13), kick(395, -2, 15, 33, 11, 34, 13),
+      kick(540, 2, 16, 34, 12, 37, 13), kick(685, 0, 16, 34, 12, 37, 13), kick(815, 0, 15, 33, 11, 32, 13),
     ],
   },
   {
     id: 'bigair', name: 'Tindur', sub: 'Summit Big Air', cx: -330, z0: 360, z1: 690, hw: 30, lift: -48,
     level: 'Expert', color: '#ffb020',
     blurb: 'One kicker, one landing, all the air you can handle. A long straight run-in from the top station feeds the biggest jump on the mountain.',
-    feats: [kick(125, 0, 17, 34, 11, 35, 12)],
+    feats: [kick(150, 0, 22, 36, 14, 48, 12)],
   },
   {
     id: 'slope', name: 'Norðurljós', sub: 'Slopestyle', cx: 280, z0: 980, z1: 1760, hw: 28, lift: 50,
@@ -28,9 +28,9 @@ export const PARKS = [
     blurb: 'The full slopestyle course: a rail section up top, three stepped-up tables through the middle and a jib line before the final jump.',
     feats: [
       rail(48, -10, 14, 0.8), rail(52, 9, 12, 0.5, 'box'), rail(105, 0, 20, 0.9),
-      kick(180, 0, 9, 30, 7, 14, 15), kick(290, 0, 11, 31, 8, 22, 15), kick(405, 0, 13, 32, 9, 26, 14),
-      rail(530, -9, 16, 0.8), rail(536, 9, 14, 0.5, 'box'), rail(590, 0, 12, 1.0),
-      kick(645, 0, 12, 32, 9, 21, 14),
+      kick(180, 0, 12, 30, 8, 22, 15), kick(300, 0, 14, 32, 9, 30, 14), kick(430, 0, 16, 33, 10, 36, 13),
+      rail(560, -9, 16, 0.8), rail(566, 9, 14, 0.5, 'box'), rail(615, 0, 12, 1.0),
+      kick(665, 0, 15, 33, 10, 32, 13),
     ],
   },
   {
@@ -41,25 +41,26 @@ export const PARKS = [
     feats: [],
   },
   {
-    id: 'jib', name: 'Birki', sub: 'Jib Garden', cx: -80, z0: 1220, z1: 1570, hw: 26, lift: -48,
+    id: 'jib', name: 'Birki', sub: 'Jib Garden', cx: -80, windK: 0.5, z0: 1220, z1: 1570, hw: 26, lift: -48,
     level: 'Intermediate', color: '#9fd36a',
     blurb: 'Rails, boxes and small hits through the birch trees. Lap it, link it, learn every slide.',
     feats: [
-      rail(35, -9, 10, 0.4, 'box'), rail(38, 8, 12, 0.6), kick(70, 0, 5, 26, 5, 7, 15),
-      rail(105, -10, 14, 0.7), rail(110, 0, 10, 0.4, 'box'), rail(112, 10, 16, 0.8),
-      kick(150, -6, 6, 28, 5, 9, 15), rail(165, 9, 12, 0.5, 'box'),
-      rail(205, -8, 18, 0.9), rail(210, 6, 14, 0.6), kick(245, 0, 6, 28, 6, 9, 15),
-      rail(280, -10, 12, 0.5, 'box'), rail(284, 0, 16, 0.8), rail(288, 10, 12, 0.5, 'box'),
+      rail(32, -9, 10, 0.4, 'box'), rail(35, 8, 12, 0.6), kick(64, 0, 6, 27, 5, 9, 15),
+      rail(125, -10, 14, 0.7), rail(128, 0, 10, 0.4, 'box'), rail(130, 10, 16, 0.8),
+      kick(165, -6, 7, 28, 6, 11, 15), rail(168, 9, 12, 0.5, 'box'),
+      rail(228, -8, 18, 0.9), rail(232, 6, 14, 0.6), kick(262, 0, 7, 29, 6, 12, 15),
+      rail(300, -10, 12, 0.5, 'box'), rail(303, 0, 14, 0.8), rail(306, 10, 12, 0.5, 'box'),
     ],
   },
   {
-    id: 'yard', name: 'Grunnbúðir', sub: 'Basecamp Yard', cx: -250, z0: 1640, z1: 1965, hw: 24, lift: 44,
+    id: 'yard', name: 'Grunnbúðir', sub: 'Basecamp Yard', cx: -250, windK: 0.5, z0: 1640, z1: 1965, hw: 24, lift: 44,
     level: 'Beginner', color: '#6fc3ff',
     blurb: 'Right above the village. Small tables and wide boxes, the place to learn your first spins and grabs.',
     feats: [
-      rail(40, -8, 8, 0.35, 'box'), kick(62, 6, 5, 26, 5, 6, 15), rail(105, -7, 10, 0.5),
-      kick(122, 6, 6, 28, 5, 8, 15), rail(170, 0, 12, 0.4, 'box'), kick(205, -6, 6, 28, 6, 8, 15),
-      rail(245, 7, 12, 0.6), kick(258, -7, 7, 30, 6, 14, 15),
+      rail(54, -8, 10, 0.35, 'box'), kick(62, 6, 6, 26, 5, 8, 15),
+      rail(116, -7, 10, 0.5), kick(122, 6, 7, 28, 6, 10, 15),
+      rail(198, 8, 12, 0.4, 'box'), kick(205, -6, 7, 28, 6, 10, 15),
+      rail(250, 7, 12, 0.6), kick(255, -7, 9, 31, 7, 18, 14),
     ],
   },
 ];

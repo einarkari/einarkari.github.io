@@ -1,8 +1,8 @@
 // Fannfell: the mountain's shape, the groomed parks cut into it, and the snow surface.
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
-import { PARKS } from './parks.js';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js';
+import { PARKS } from './parks.js?v=2';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=2';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -65,9 +65,48 @@ for (const p of PARKS) {
       f.end = f.s + f.len;
     }
   }
+  buildBends(p);
   p.jumps = p.feats.filter(f => f.type === 'kick').length;
   p.rails = p.feats.filter(f => f.type === 'rail' || f.type === 'box').length;
 }
+
+// ------------------------------------------------------------------ winding centre lines
+// The run swings left and right in the open stretches between features. Jumps, rails and the pipe sit on
+// straight stretches, so their shapes stay exact; the centre line only moves sideways in between.
+function buildBends(p) {
+  const busy = [[-200, 26], [p.L - 30, p.L + 200]];
+  for (const f of p.feats) {
+    if (f.type === 'kick') busy.push([f.s - 24, f.end]);
+    else busy.push([f.s - (f.ramp || 3) - 4, f.end + 3]);
+  }
+  if (p.pipe) busy.push([p.pipe.s0 - 30, p.pipe.s0 + p.pipe.len + 26]);
+  busy.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const b of busy) { const m = merged[merged.length - 1]; if (m && b[0] <= m[1]) m[1] = Math.max(m[1], b[1]); else merged.push([...b]); }
+  p.bends = [];
+  let off = 0, sign = (p.cx > 0 ? -1 : 1);
+  const A = p.wind || 22;
+  for (let i = 0; i < merged.length - 1; i++) {
+    const a = merged[i][1], b = merged[i + 1][0], len = b - a;
+    if (len < 14) continue;
+    const want = sign * A;
+    const k = p.windK || 0.3;
+    const dx = clamp(want - off, -k * len, k * len);
+    if (Math.abs(dx) < 2) continue;
+    p.bends.push({ a, b, dx, from: off });
+    off += dx; sign = -sign;
+  }
+  p.offMin = Math.min(0, ...p.bends.map(b => b.from + Math.min(0, b.dx)));
+  p.offMax = Math.max(0, ...p.bends.map(b => b.from + Math.max(0, b.dx)));
+}
+/** sideways offset of a park's centre line at s metres down it */
+export function offAt(p, s) {
+  let o = 0;
+  for (const b of p.bends) { if (s <= b.a) break; o += b.dx * smooth(b.a, b.b, s); }
+  return o;
+}
+/** world x of a park's centre line at world z */
+export function centerX(p, z) { return p.cx + offAt(p, z - p.z0); }
 
 export function profile(p, s) {
   const u = s - p.profS0;
@@ -156,7 +195,8 @@ export function parkSurface(p, s, d, withKickers = true) {
 export function parkAt(x, z) {
   for (const p of PARKS) {
     if (z < p.z0 - 34 || z > p.z1 + 44) continue;
-    const d = x - p.cx;
+    if (x < p.cx + p.offMin - p.hw - BLEND || x > p.cx + p.offMax + p.hw + BLEND) continue;
+    const d = x - centerX(p, z);
     if (Math.abs(d) > p.hw + BLEND) continue;
     const wz = smooth(p.z0 - 34, p.z0 - 4, z) * (1 - smooth(p.z1 + 4, p.z1 + 44, z));
     const wx = 1 - smooth(p.hw, p.hw + BLEND, Math.abs(d));
@@ -186,7 +226,7 @@ export function allRails() {
   const out = [];
   for (const p of PARKS) for (const f of p.feats) {
     if (f.type !== 'rail' && f.type !== 'box') continue;
-    const x = p.cx + f.d;
+    const x = centerX(p, p.z0 + f.s) + f.d;
     const a = new THREE.Vector3(x, profile(p, f.s) + f.h, p.z0 + f.s);
     const b = new THREE.Vector3(x, profile(p, f.s + f.len) + f.h, p.z0 + f.s + f.len);
     out.push({ a, b, type: f.type, park: p, f, dir: b.clone().sub(a).normalize(), len: a.distanceTo(b) });
@@ -215,10 +255,19 @@ export function makeSnowMaterial(opts = {}) {
           float slope = 1.0 - normalize(vWNrm).y;
           float n1 = fvn(vWPos.xz * 0.07) * 0.6 + fvn(vWPos.xz * 0.45) * 0.4;
           gRock = smoothstep(0.3, 0.42, slope + (n1 - 0.5) * 0.22) * (1.0 - smoothstep(0.15, 0.5, vGroom));
-          float speck = step(0.62, fvn(vWPos.xz * 2.3 + 7.0)) * 0.8;
-          vec3 snow = vec3(0.925, 0.945, 0.975) * (0.95 + 0.05 * n1);
-          vec3 rockC = mix(vec3(0.17, 0.165, 0.17), vec3(0.33, 0.31, 0.3), fvn(vWPos.xz * 0.25 + 3.0));
-          rockC = mix(rockC, snow, speck * (1.0 - smoothstep(0.45, 0.7, slope)));
+          float dist0 = length(cameraPosition - vWPos);
+          // wind-packed snow: broad brightness changes, a touch bluer in hollows
+          float drift = fvn(vWPos.xz * 0.012 + 11.0);
+          vec3 snow = mix(vec3(0.88, 0.91, 0.96), vec3(0.95, 0.96, 0.98), drift * 0.7 + n1 * 0.3);
+          // layered basalt: dark bands following the contours, lighter weathered faces, snow caught on ledges
+          float band = fvn(vec2(vWPos.y * 0.45, (vWPos.x + vWPos.z) * 0.02));
+          float face = fvn(vWPos.xz * 0.11 + vec2(vWPos.y * 0.05));
+          vec3 rockC = mix(vec3(0.11, 0.105, 0.11), vec3(0.3, 0.285, 0.28), face * 0.7 + band * 0.3);
+          rockC *= 0.8 + 0.35 * smoothstep(0.35, 0.65, band);
+          float ledge = smoothstep(0.58, 0.72, fvn(vec2(vWPos.y * 0.9, (vWPos.x - vWPos.z) * 0.05) + 3.0));
+          float far = smoothstep(150.0, 900.0, dist0);
+          float caught = mix(ledge * (1.0 - smoothstep(0.42, 0.72, slope)), 0.35 * (1.0 - smoothstep(0.42, 0.72, slope)), far);
+          rockC = mix(rockC, snow * 0.92, caught);
           diffuseColor.rgb = mix(snow, rockC, gRock);
           float fw = fwidth(vWPos.x * 4.0);
           float cord = 0.5 + 0.5 * sin(vWPos.x * 25.13);
@@ -318,7 +367,7 @@ const meshHeight = (x, z) => height(x, z, false);
 function fineCells() {
   const cells = new Map();
   for (const p of PARKS) {
-    const x0 = Math.floor((p.cx - p.hw - 10 - AREA.x0) / 64), x1 = Math.floor((p.cx + p.hw + 10 - AREA.x0) / 64);
+    const x0 = Math.floor((p.cx + p.offMin - p.hw - 10 - AREA.x0) / 64), x1 = Math.floor((p.cx + p.offMax + p.hw + 10 - AREA.x0) / 64);
     const z0 = Math.floor((p.z0 - 30 - AREA.z0) / 64), z1 = Math.floor((p.z1 + 30 - AREA.z0) / 64);
     for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
       let step = 1;
@@ -386,13 +435,13 @@ function outerGeometry() {
 // The rider physics uses it as a gentle speed check on the run-in, the way real riders scrub speed.
 function flight(p, f, v) {
   const sl = f.s + f.L;
-  const z0 = p.z0 + sl, x = p.cx + f.d;
+  const z0 = p.z0 + sl, x = centerX(p, p.z0 + f.s) + f.d;
   const y0 = profile(p, sl) + f.hk;
   const a = Math.atan2(profile(p, sl - 1) - profile(p, sl + 1), 2); // base slope, positive downhill
   const th = f.theta * Math.PI / 180 - a; // take-off angle above horizontal
   let vz = v * Math.cos(th), vy = v * Math.sin(th);
   // a normal pop off the lip
-  vz += -Math.sin(th) * 3.0; vy += Math.cos(th) * 3.0;
+  vz += -Math.sin(th) * 2.2; vy += Math.cos(th) * 2.2;
   let z = z0, y = y0;
   for (let i = 0; i < 1200; i++) {
     const sp = Math.hypot(vz, vy), k = 0.0045 * sp;
@@ -428,7 +477,7 @@ export function pipeWall(x, z) {
   for (const p of PARKS) {
     const pp = p.pipe;
     if (!pp) continue;
-    const s = z - p.z0, d = x - p.cx;
+    const s = z - p.z0, d = x - centerX(p, z);
     if (s < pp.s0 || s > pp.s0 + pp.len) continue;
     const edge = pp.F / 2 + pp.R;
     if (Math.abs(d) > edge - 1.2 && Math.abs(d) < edge + 1.5) return { side: Math.sign(d), p, edge, d };

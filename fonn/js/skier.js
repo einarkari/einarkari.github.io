@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js';
+import { clamp, lerp, damp } from './util.js?v=2';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -112,13 +112,61 @@ function skiGeometry(L = 1.78, waist = 0.1, tipW = 0.13, rise = 0.075) {
   return g;
 }
 
+// ------------------------------------------------------------------ fabric detail
+// Normal maps drawn from small height fields: ripstop nylon with soft wrinkles for jackets, twill for pants.
+// They catch the light at close range so the clothes read as fabric instead of plastic.
+function hash2(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
+function vn2(x, y, px) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const h = (a, b) => hash2(((a % px) + px) % px, b);
+  return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v);
+}
+function normalTex(N, hf, strength, rx, ry) {
+  const H = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) H[j * N + i] = hf(i / N, j / N);
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), img = g.createImageData(N, N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const at = (a, b) => H[((b + N) % N) * N + ((a + N) % N)];
+    const dx = (at(i + 1, j) - at(i - 1, j)) * strength, dy = (at(i, j + 1) - at(i, j - 1)) * strength;
+    const l = Math.hypot(dx, dy, 1), k = (j * N + i) * 4;
+    img.data[k] = (-dx / l * 0.5 + 0.5) * 255; img.data[k + 1] = (dy / l * 0.5 + 0.5) * 255; img.data[k + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 8;
+  return t;
+}
+let FAB = null;
+function fabrics() {
+  if (FAB || typeof document === 'undefined') return FAB;
+  const fbm2 = (x, y, px) => vn2(x, y, px) * 0.6 + vn2(x * 2, y * 2, px * 2) * 0.3 + vn2(x * 4, y * 4, px * 4) * 0.1;
+  FAB = {
+    // ripstop grid + soft creases running around the limb
+    nylon: normalTex(256, (u, v) => {
+      const grid = (Math.abs(((u * 48) % 1) - 0.5) < 0.06 ? 0.25 : 0) + (Math.abs(((v * 48) % 1) - 0.5) < 0.06 ? 0.25 : 0);
+      const crease = fbm2(u * 6, v * 7, 6);
+      return grid * 0.12 + Math.pow(crease, 1.5) * 2.2;
+    }, 3.2, 2, 2),
+    // diagonal twill + wide folds
+    twill: normalTex(256, (u, v) => {
+      const tw = Math.sin((u * 96 + v * 96) * Math.PI * 2) * 0.5 + 0.5;
+      const fold = fbm2(u * 3, v * 10, 3);
+      return tw * 0.06 + Math.pow(fold, 1.4) * 3.0;
+    }, 3.0, 2, 2),
+    knit: normalTex(128, (u, v) => Math.abs(Math.sin(u * 40 * Math.PI)) * 0.35 + Math.abs(Math.sin(v * 40 * Math.PI)) * 0.2, 2.0, 3, 3),
+  };
+  return FAB;
+}
+
 // shared geometries (built once)
 let G = null;
 function geos() {
   if (G) return G;
   G = {
     torso: (() => {
-      const pts = [[0.0005, -0.2], [0.15, -0.19], [0.185, -0.16], [0.19, -0.1]];
+      const pts = [[0.0005, -0.15], [0.15, -0.16], [0.198, -0.215], [0.2, -0.17], [0.19, -0.1]];
       const n = 16;
       for (let i = 0; i <= n; i++) {
         const t = i / n, y = -0.1 + t * 0.62;
@@ -130,7 +178,7 @@ function geos() {
       const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return g;
     })(),
     shell: (() => {
-      const pts = [[0.0005, -0.2], [0.17, -0.19], [0.18, -0.12], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
+      const pts = [[0.0005, -0.15], [0.15, -0.16], [0.188, -0.215], [0.185, -0.15], [0.175, 0.1], [0.19, 0.3], [0.19, 0.46], [0.16, 0.57], [0.1, 0.63], [0.0005, 0.645]];
       const g = lathe(pts, 28); g.scale(1.1, 1, 0.78); return g;
     })(),
     band: (() => { const g = new THREE.CylinderGeometry(0.204, 0.202, 0.12, 28, 1, true); g.scale(1.12, 1, 0.8); return g; })(),
@@ -149,7 +197,7 @@ function geos() {
     cuff: puffyLimb(0.06, 0.05, 0.052),
     boot: (() => { const g = new THREE.BoxGeometry(0.115, 0.17, 0.31, 2, 2, 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (y > 0) p.setZ(i, z * 0.75 - 0.02); } g.computeVertexNormals(); g.translate(0, 0.085, 0.02); return g; })(),
     head: (() => { const g = new THREE.SphereGeometry(0.1, 24, 18); g.scale(0.92, 1.08, 1); return g; })(),
-    helmet: (() => { const g = new THREE.SphereGeometry(0.128, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.58); g.scale(1, 1.02, 1.12); g.translate(0, 0.02, -0.005); return g; })(),
+    helmet: (() => { const g = new THREE.SphereGeometry(0.128, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.63); g.scale(1, 1.02, 1.12); g.translate(0, 0.02, -0.005); return g; })(),
     beanie: (() => { const g = new THREE.SphereGeometry(0.118, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55); g.scale(1, 1.15, 1.06); g.translate(0, 0.02, 0); return g; })(),
     pom: new THREE.SphereGeometry(0.035, 10, 8),
     gogFrame: (() => { const g = new THREE.CylinderGeometry(0.123, 0.123, 0.075, 30, 1, true, -1.15, 2.3); g.scale(1, 1, 1.1); return g; })(),
@@ -159,6 +207,10 @@ function geos() {
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
+    hood: (() => { const g = new THREE.SphereGeometry(0.13, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); g.scale(1.05, 0.62, 0.78); g.rotateX(-0.5); return g; })(),
+    gaiter: (() => { const g = new THREE.CylinderGeometry(0.097, 0.086, 0.15, 26, 1, true); g.scale(1, 1, 1.08); return g; })(),
+    bootStrap: new THREE.BoxGeometry(0.128, 0.03, 0.22),
+    bootSole: (() => { const g = new THREE.BoxGeometry(0.12, 0.028, 0.33); g.translate(0, 0.014, 0.02); return g; })(),
     basket: (() => { const g = new THREE.CylinderGeometry(0.042, 0.042, 0.008, 14); g.translate(0, -1.02, 0); return g; })(),
   };
   return G;
@@ -214,7 +266,17 @@ export class Skier {
     };
     M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15;
     const add = (name, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; m.receiveShadow = false; this.body.add(m); this.parts[name] = m; return m; };
-    add('torso', g.torso, M.jacket);
+    const F = fabrics();
+    if (F) {
+      for (const k of ['jacket', 'jacket2']) { M[k].normalMap = F.nylon; M[k].normalScale.set(0.35, 0.35); }
+      M.pants.normalMap = F.twill; M.pants.normalScale.set(0.4, 0.4);
+      M.glove.normalMap = F.nylon; M.glove.normalScale.set(0.4, 0.4);
+      M.strap.normalMap = F.knit;
+    }
+    M.sole = this._mat('sole', { roughness: 0.9, color: '#1a1b1f' });
+    const torso = add('torso', g.torso, M.jacket);
+    const hood = new THREE.Mesh(g.hood, M.jacket); hood.position.set(0, 0.585, -0.115); hood.castShadow = this.shadows;
+    torso.add(hood); this.parts.hood = hood;
     add('band', g.band, M.jacket2);
     add('collar', g.collar, M.jacket);
     add('zip', g.zip, M.zip);
@@ -226,7 +288,9 @@ export class Skier {
       add('hand' + s, g.glove, M.glove);
       add('th' + s, g.thigh, M.pants);
       add('sh' + s, g.shin, M.pants);
-      add('boot' + s, g.boot, M.boot);
+      const boot = add('boot' + s, g.boot, M.boot);
+      const strap = new THREE.Mesh(g.bootStrap, M.strap); strap.position.set(0, 0.152, -0.005); boot.add(strap);
+      const sole = new THREE.Mesh(g.bootSole, M.sole); boot.add(sole);
       const ski = add('ski' + s, g.ski, [M.skiTop, M.skiBase]);
       const b = new THREE.Mesh(g.binding, M.binding); b.castShadow = this.shadows; ski.add(b);
       const pole = new THREE.Group();
@@ -237,6 +301,8 @@ export class Skier {
     this.body.add(head); this.parts.head = head;
     const hm = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; head.add(m); return m; };
     hm(g.head, M.skin);
+    // neck gaiter pulled up over the chin, like most riders on a cold day
+    this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.08, 0.002);
     this.parts.helmet = hm(g.helmet, M.helmet);
     this.parts.beanie = hm(g.beanie, M.helmet);
     this.parts.pom = hm(g.pom, M.jacket2); this.parts.pom.position.set(0, 0.165, 0);
