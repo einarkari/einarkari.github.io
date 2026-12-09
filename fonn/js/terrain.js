@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=6';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=6';
+import { PARKS } from './parks.js?v=7';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=7';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -206,6 +206,21 @@ export function parkAt(x, z) {
   return null;
 }
 
+// ------------------------------------------------------------------ run fences
+// Safety netting along both sides of every run, FENCE metres outside the groomed width, from just below the start to the finish area.
+export const FENCE = 4;
+export const fenceSpan = p => [p.z0 + 6, p.z1 - 24]; // open at the finish so you can skate to the lift
+/** the run whose fence line is near (x, z), with the signed offset from its centre line and the fence's offset */
+export function fenceAt(x, z) {
+  for (const p of PARKS) {
+    const [a, b] = fenceSpan(p);
+    if (z < a || z > b) continue;
+    const d = x - centerX(p, z), L = p.hw + FENCE;
+    if (Math.abs(d) < L + 6) return { p, d, L };
+  }
+  return null;
+}
+
 export function height(x, z, withKickers = true) {
   const n = natural(x, z);
   const pa = parkAt(x, z);
@@ -243,14 +258,25 @@ float fvn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
 float fsn(vec2 q){ return fvn(q*0.9)*0.5 + fvn(q*2.7)*0.3 + fvn(q*7.9)*0.2; }
 `;
 
+// photo textures (made with Higgsfield): groomed corduroy snow and Icelandic basalt, tiled in world space
+const TEX = {};
+export const texturesReady = (() => {
+  const L = new THREE.TextureLoader();
+  const one = (k, url) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
+    .catch(() => { const t = new THREE.DataTexture(new Uint8Array([224, 224, 224, 255]), 1, 1); t.needsUpdate = true; TEX[k] = t; });
+  return Promise.all([one('snow', 'tex/snow.jpg?v=7'), one('rock', 'tex/rock.jpg?v=7')]);
+})();
+
 export function makeSnowMaterial(opts = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
   mat.onBeforeCompile = sh => {
+    sh.uniforms.snowTex = { value: TEX.snow };
+    sh.uniforms.rockTex = { value: TEX.rock };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float groom;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float slope = 1.0 - normalize(vWNrm).y;
@@ -268,7 +294,20 @@ export function makeSnowMaterial(opts = {}) {
           float ledge = smoothstep(0.58, 0.72, fvn(vec2(vWPos.y * 0.9, (vWPos.x - vWPos.z) * 0.05) + 3.0));
           float far = smoothstep(150.0, 900.0, dist0);
           float caught = mix(ledge * (1.0 - smoothstep(0.42, 0.72, slope)), 0.35 * (1.0 - smoothstep(0.42, 0.72, slope)), far);
-          rockC = mix(rockC, snow * 0.92, caught);
+          // photo basalt up close, projected on the face's side, fading to the painted bands far away
+          vec3 nn = normalize(vWNrm);
+          vec3 rockT = rockC;
+          if (gRock > 0.01) {
+            vec3 tw = pow(abs(nn), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
+            rockT = texture2D(rockTex, vWPos.zy / 16.0).rgb * tw.x + texture2D(rockTex, vWPos.xz / 16.0).rgb * tw.y + texture2D(rockTex, vWPos.xy / 16.0).rgb * tw.z;
+          }
+          rockC = mix(rockC, rockT * 1.05, 0.8 * (1.0 - smoothstep(250.0, 900.0, dist0)));
+          rockC = mix(rockC, snow * 0.92, caught * 0.6);
+          // photo snow: corduroy on the groomed runs (lines run down the hill), soft wind texture elsewhere
+          float nearS = 1.0 - smoothstep(12.0, 90.0, dist0);
+          float sCord = dot(texture2D(snowTex, vWPos.xz / 3.2).rgb, vec3(0.333)) / 0.875;
+          float sWild = dot(texture2D(snowTex, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 11.0).rgb, vec3(0.333)) / 0.875;
+          snow *= mix(1.0, sCord, 0.55 * vGroom * nearS) * mix(1.0, sWild, 0.18 * (1.0 - vGroom) * (1.0 - smoothstep(30.0, 200.0, dist0)));
           diffuseColor.rgb = mix(snow, rockC, gRock);
           float fw = fwidth(vWPos.x * 4.0);
           float cord = 0.5 + 0.5 * sin(vWPos.x * 25.13);

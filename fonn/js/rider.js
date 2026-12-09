@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=6';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=6';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt } from './terrain.js?v=7';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=7';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -97,11 +97,13 @@ export class Rider {
     const h = dt / steps;
     this.lastInpX = inp.x;
     for (let i = 0; i < steps; i++) {
+      const px = this.pos.x, pz = this.pos.z;
       if (this.state === 'ground') this._ground(h, inp);
       else if (this.state === 'air') this._air(h, inp);
       else if (this.state === 'grind') this._grind(h, inp);
       else if (this.state === 'crash') this._crash(h);
       else if (this.state === 'lift') this._lift(h);
+      if (this.state !== 'lift') this._fence(px, pz);
       this._bounds();
     }
     this.comp = damp(this.comp, 0, 5, dt);
@@ -385,6 +387,29 @@ export class Rider {
     const res = nameAir({ yaw: a.yaw, flip: a.flip, air: a.t, grab: a.bestGrab, grabTime: a.bestGrabTime, switch: a.switch, fromRail: a.fromRail, sketchy });
     if (this.o.onLand) this.o.onLand({ air: a.t, height: a.maxH, sketchy, trick: res });
     this.air = null;
+  }
+
+  // ------------------------------------------------------------------ run fences
+  // the netting on either side of a run: crossing it (either way) is stopped and the rider glances off
+  _fence(px, pz) {
+    const f1 = fenceAt(this.pos.x, this.pos.z);
+    if (!f1) return;
+    const d0 = px - centerX(f1.p, pz);
+    const in0 = Math.abs(d0) < f1.L, in1 = Math.abs(f1.d) < f1.L;
+    if (in0 === in1) return;
+    const side = Math.sign(in0 ? f1.d : d0) || 1;
+    const back = in0 ? f1.L - 0.08 : f1.L + 0.08;
+    this.pos.x = centerX(f1.p, this.pos.z) + side * back;
+    const v = this.vel;
+    if (v.x * side * (in0 ? 1 : -1) > 0) {
+      const hit = Math.abs(v.x);
+      v.x = -v.x * 0.25; // a soft net, not a wall
+      v.z *= 0.97;
+      if (this.state === 'ground') this.heading = wrapPi(this.heading - side * (in0 ? 1 : -1) * Math.min(0.5, hit * 0.05));
+      if (hit > 2 && this.o.sound) this.o.sound.thump(Math.min(0.5, hit / 12));
+      if (this.o.spray && hit > 3) this.o.spray.emit(this.pos, v.clone().multiplyScalar(0.2), 6, 1, 1, 0.2);
+    }
+    if (this.state === 'ground') this.pos.y = Math.max(this.pos.y, height(this.pos.x, this.pos.z));
   }
 
   // ------------------------------------------------------------------ rails and boxes

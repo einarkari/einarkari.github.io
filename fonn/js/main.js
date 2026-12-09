@@ -1,18 +1,18 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=6';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=6';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=6';
-import { Skier, SKIER_OPTS } from './skier.js?v=6';
-import { Rider } from './rider.js?v=6';
-import { Tracks, Spray, Snowfall } from './fx.js?v=6';
-import { Input } from './input.js?v=6';
-import { Sound } from './audio.js?v=6';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=6';
-import { Account, cleanName } from './account.js?v=6';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=6';
-import { Thumbs } from './thumbs.js?v=6';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=6';
+import { PARKS, SUMMIT } from './parks.js?v=7';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=7';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=7';
+import { Skier, SKIER_OPTS } from './skier.js?v=7';
+import { Rider } from './rider.js?v=7';
+import { Tracks, Spray, Snowfall } from './fx.js?v=7';
+import { Input } from './input.js?v=7';
+import { Sound } from './audio.js?v=7';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=7';
+import { Account, cleanName } from './account.js?v=7';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=7';
+import { Thumbs } from './thumbs.js?v=7';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=7';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -269,6 +269,7 @@ async function buildMountain() {
   await frame();
   const before = new Set(sc.children);
   const pk = buildParks(sc);
+  buildFences(sc);
   rails = pk.rails;
   progress(0.72, 'Planting the forest…');
   await frame();
@@ -307,6 +308,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
+  await texturesReady;
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);

@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=6';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=6';
-import { rng, clamp, smooth, lerp } from './util.js?v=6';
+import { PARKS } from './parks.js?v=7';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=7';
+import { rng, clamp, smooth, lerp } from './util.js?v=7';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -549,4 +549,59 @@ export function nameTag(name, color = '#ffffff') {
   sp.scale.set(2.2, 0.55, 1);
   sp.renderOrder = 10;
   return sp;
+}
+
+// ------------------------------------------------------------------ run fences
+// Orange safety netting on bamboo-style poles down both sides of each run. Two draw calls for the whole mountain:
+// one merged net ribbon and one instanced set of poles.
+function netTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = '#ff5a1f'; g.lineWidth = 5;
+  for (let i = -64; i <= 128; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 64, 64); g.stroke(); g.beginPath(); g.moveTo(i + 64, 0); g.lineTo(i, 64); g.stroke(); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+export function buildFences(scene) {
+  const pos = [], uv = [], idx = [], poles = [];
+  const H = 1.15, GAP = 5;
+  for (const p of PARKS) {
+    const [a, b] = fenceSpan(p);
+    for (const side of [-1, 1]) {
+      const n = Math.ceil((b - a) / GAP);
+      let u = 0, prev = null;
+      for (let i = 0; i <= n; i++) {
+        const z = a + (b - a) * i / n, x = centerX(p, z) + side * (p.hw + FENCE);
+        const y = height(x, z) - 0.1;
+        // the net sags a touch between poles
+        const base = pos.length / 3;
+        if (prev) u += Math.hypot(x - prev[0], z - prev[1]) / 0.7;
+        pos.push(x, y, z, x, y + H, z);
+        uv.push(u, 0, u, H / 0.7);
+        if (i > 0) idx.push(base - 2, base, base - 1, base - 1, base, base + 1);
+        poles.push([x, y, z]);
+        prev = [x, z];
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const net = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: netTexture(), alphaTest: 0.4, transparent: false, side: THREE.DoubleSide }));
+  net.matrixAutoUpdate = false;
+  scene.add(net);
+  const pg = new THREE.CylinderGeometry(0.03, 0.035, H + 0.35, 5);
+  pg.translate(0, (H + 0.35) / 2, 0);
+  const pm = new THREE.InstancedMesh(pg, new THREE.MeshLambertMaterial({ color: 0xd9b45a }), poles.length);
+  const m = new THREE.Matrix4();
+  poles.forEach(([x, y, z], i) => { m.makeTranslation(x, y, z); pm.setMatrixAt(i, m); });
+  pm.instanceMatrix.needsUpdate = true;
+  pm.computeBoundingSphere();
+  scene.add(pm);
+  return { net, poles: pm };
 }
