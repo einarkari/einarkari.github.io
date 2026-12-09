@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=4';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=4';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=5';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=5';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);

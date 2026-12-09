@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js?v=4';
+import { clamp, lerp, damp } from './util.js?v=5';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -289,8 +289,11 @@ export class Skier {
     M.sole = this._mat('sole', { roughness: 0.9, color: '#1a1b1f' });
     const torso = add('torso', g.torso, M.jacket);
     // chest pocket zip and a small brand patch
-    const pz = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.006), M.zip); pz.position.set(-0.085, 0.36, 0.16); pz.rotation.z = -0.25; torso.add(pz);
-    const patch = new THREE.Mesh(g.patch, M.jacket2); patch.position.set(0.09, 0.38, 0.158); torso.add(patch);
+    const lite = SKIER_OPTS.lite; // tablets: skip the tiny details, every mesh is a draw call (twice with shadows)
+    if (!lite) {
+      const pz = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.006), M.zip); pz.position.set(-0.085, 0.36, 0.16); pz.rotation.z = -0.25; torso.add(pz);
+      const patch = new THREE.Mesh(g.patch, M.jacket2); patch.position.set(0.09, 0.38, 0.158); torso.add(patch);
+    }
     const hood = new THREE.Mesh(g.hood, M.jacket); hood.position.set(0, 0.585, -0.115); hood.castShadow = this.shadows;
     torso.add(hood); this.parts.hood = hood;
     add('band', g.band, M.jacket2);
@@ -304,16 +307,18 @@ export class Skier {
       add('fa' + s, g.foreArm, M.jacket);
       add('cuff' + s, g.cuff, M.jacket2);
       const hand = add('hand' + s, g.glove, M.glove);
-      const th = new THREE.Mesh(g.thumb, M.glove); th.castShadow = this.shadows; if (s === 'R') th.scale.x = -1; hand.add(th);
+      if (!lite) { const th = new THREE.Mesh(g.thumb, M.glove); th.castShadow = this.shadows; if (s === 'R') th.scale.x = -1; hand.add(th); }
       add('th' + s, g.thigh, M.pants);
       add('sh' + s, g.shin, M.pants);
       const boot = add('boot' + s, g.boot, M.boot);
-      const strap = new THREE.Mesh(g.bootStrap, M.strap); strap.position.set(0, 0.152, -0.005); boot.add(strap);
-      const sole = new THREE.Mesh(g.bootSole, M.sole); boot.add(sole);
+      if (!lite) {
+        const strap = new THREE.Mesh(g.bootStrap, M.strap); strap.position.set(0, 0.152, -0.005); boot.add(strap);
+        const sole = new THREE.Mesh(g.bootSole, M.sole); boot.add(sole);
+      }
       const ski = add('ski' + s, g.ski, [M.skiTop, M.skiBase]);
       const b = new THREE.Mesh(g.binding, M.binding); b.castShadow = this.shadows; ski.add(b);
       const pole = new THREE.Group();
-      for (const [geo, mat] of [[g.pole, M.pole], [g.grip, M.grip], [g.basket, M.grip]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; pole.add(m); }
+      for (const [geo, mat] of lite ? [[g.pole, M.pole], [g.grip, M.grip]] : [[g.pole, M.pole], [g.grip, M.grip], [g.basket, M.grip]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; pole.add(m); }
       this.body.add(pole); this.parts['pole' + s] = pole;
     }
     const head = new THREE.Group();
@@ -324,7 +329,7 @@ export class Skier {
     this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.08, 0.002);
     this.parts.helmet = hm(g.helmet, M.helmet);
     // vents across the top of the helmet
-    for (const vx of [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }
+    for (const vx of lite ? [] : [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }
     this.parts.beanie = hm(g.beanie, M.helmet);
     this.parts.pom = hm(g.pom, M.jacket2); this.parts.pom.position.set(0, 0.165, 0);
     const fr = hm(g.gogFrame, M.frame); fr.position.set(0, 0.015, 0.004); fr.rotation.y = 0;

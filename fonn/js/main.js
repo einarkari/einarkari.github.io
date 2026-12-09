@@ -1,18 +1,18 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=4';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=4';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=4';
-import { Skier, SKIER_OPTS } from './skier.js?v=4';
-import { Rider } from './rider.js?v=4';
-import { Tracks, Spray, Snowfall } from './fx.js?v=4';
-import { Input } from './input.js?v=4';
-import { Sound } from './audio.js?v=4';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=4';
-import { Account, cleanName } from './account.js?v=4';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=4';
-import { Thumbs } from './thumbs.js?v=4';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=4';
+import { PARKS, SUMMIT } from './parks.js?v=5';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=5';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=5';
+import { Skier, SKIER_OPTS } from './skier.js?v=5';
+import { Rider } from './rider.js?v=5';
+import { Tracks, Spray, Snowfall } from './fx.js?v=5';
+import { Input } from './input.js?v=5';
+import { Sound } from './audio.js?v=5';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=5';
+import { Account, cleanName } from './account.js?v=5';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=5';
+import { Thumbs } from './thumbs.js?v=5';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=5';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -26,6 +26,8 @@ const career = new Career();
 const S = career.data.settings;
 // pr = highest pixel ratio; dynamic resolution drops toward min when the frame rate sags
 const QUALITY = { low: { pr: 1, min: 0.7, shadow: true, soft: false }, medium: { pr: 1.25, min: 0.75, shadow: true, soft: false }, high: { pr: 1.5, min: 0.85, shadow: true, soft: true }, ultra: { pr: 2, min: 1, shadow: true, soft: true } };
+// update 5: tablets that saved a heavier setting before the iPad work get the light default once
+if (isTablet && !S.tabletReset) { S.quality = ''; S.tabletReset = 1; career.save(); }
 let quality = params.get('q') || S.quality || (isTablet ? 'low' : 'high');
 if (!QUALITY[quality]) quality = 'high';
 SKIER_OPTS.lite = quality === 'low';
@@ -230,6 +232,30 @@ function buildMapRuns(sc) {
   return g;
 }
 
+// ------------------------------------------------------------------ distance culling (tablets: fewer draw calls)
+let terrain = null, cullT = 0;
+const PROPS = [];
+const CULL = { low: 260, medium: 420, high: 650, ultra: 1e9 }[quality] || 650;
+function collectProps(roots) {
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  const add = o => {
+    if (o.isInstancedMesh || o.isLight || o.isPoints || !o.visible) return;
+    box.setFromObject(o);
+    if (box.isEmpty()) return;
+    const r = box.getSize(v).length() / 2;
+    if (r > 250) { for (const c of o.children) add(c); return; } // too big to cull whole: look inside
+    const off = box.getCenter(new THREE.Vector3()).sub(o.getWorldPosition(v)); // geometry may sit away from the object's origin
+    PROPS.push({ o, r, off, p: new THREE.Vector3() });
+  };
+  for (const root of roots) {
+    if (root.isInstancedMesh) continue;
+    if (root.children.length > 3) root.children.forEach(add); else add(root);
+  }
+}
+function cullProps(cam) {
+  for (const P of PROPS) { P.o.getWorldPosition(P.p).add(P.off); P.o.visible = P.p.distanceTo(cam) - P.r < CULL; }
+}
+
 async function buildMountain() {
   const sc = W.scene;
   const { env } = makeSky(sc, renderer);
@@ -238,9 +264,10 @@ async function buildMountain() {
   if (!renderer.shadowMap.enabled) lights.sun.castShadow = false;
   progress(0.12, 'Shaping the mountain…');
   await frame();
-  await buildTerrain(sc, quality, p => progress(0.12 + p * 0.5, 'Grooming the parks…'));
+  terrain = await buildTerrain(sc, quality, p => progress(0.12 + p * 0.5, 'Grooming the parks…'));
   progress(0.64, 'Building kickers and rails…');
   await frame();
+  const before = new Set(sc.children);
   const pk = buildParks(sc);
   rails = pk.rails;
   progress(0.72, 'Planting the forest…');
@@ -250,6 +277,7 @@ async function buildMountain() {
   await frame();
   buildVillage(sc, trees);
   lifts = PARKS.map(p => new DragLift(p, sc));
+  collectProps(sc.children.filter(o => !before.has(o)));
   tracks = new Tracks(sc);
   spray = new Spray(sc);
   wsnow = new Snowfall(sc, quality === 'low' ? 450 : isTouch ? 700 : 1600, 50);
@@ -1336,6 +1364,7 @@ $('bigmap').addEventListener('click', e => { if (e.target === $('bigmap')) toggl
 // ------------------------------------------------------------------ main loop
 let last = performance.now();
 let fpsT = 0, fpsN = 0, mapT = 0;
+const PROF = { n: 0, ride: 0, misc: 0, render: 0 }; // ms totals for profiling
 // dynamic resolution: average the frame time over ~1.5 s, then step the pixel ratio down when slow, up when there is headroom
 const DYN = { t: 0, n: 0, hold: 3 };
 function dynRes(dt) {
@@ -1349,7 +1378,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; } };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, renderer, prof: PROF };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1370,17 +1399,28 @@ function loop(now) {
   }
   for (const l of lifts) l.update(dt);
   spray.update(dt);
+  cullT -= dt;
+  if (cullT < 0 && terrain && (state === 'parks' || state === 'ride')) {
+    cullT = 0.2;
+    terrain.lod(W.camera.position);
+    if (state === 'ride') cullProps(W.camera.position); else for (const P of PROPS) P.o.visible = true;
+  }
   if (state === 'parks') {
     aerialCamera(dt);
     renderer.render(W.scene, W.camera);
     return;
   }
   if (state === 'ride') {
+    const t0 = performance.now();
     if (!paused) ride(dt);
     else if (input.hit('Escape')) togglePause();
+    const t1 = performance.now();
     updateRemotes(dt);
     wsnow.update(dt, W.camera.position);
+    const t2 = performance.now();
     renderer.render(W.scene, W.camera);
+    const t3 = performance.now();
+    PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;
   }
 }
 requestAnimationFrame(loop);

@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=4';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=4';
-import { rng, clamp, smooth, lerp } from './util.js?v=4';
+import { PARKS } from './parks.js?v=5';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX } from './terrain.js?v=5';
+import { rng, clamp, smooth, lerp } from './util.js?v=5';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -56,19 +56,19 @@ export function makeLights(scene, quality) {
 }
 
 // ------------------------------------------------------------------ trees
-export function pineGeometry(snowy = 1) {
+export function pineGeometry(snowy = 1, lite = false) {
   const parts = [];
   const green = new THREE.Color('#1d3b2c'), green2 = new THREE.Color('#2b5140'), snow = new THREE.Color('#eef3f8');
-  const trunk = new THREE.CylinderGeometry(0.12, 0.2, 2.4, 6);
+  const trunk = new THREE.CylinderGeometry(0.12, 0.2, 2.4, lite ? 4 : 6, 1, lite);
   trunk.translate(0, 1.2, 0);
   paint(trunk, () => new THREE.Color('#3b2a20'));
   parts.push(trunk);
-  const layers = 6;
+  const layers = lite ? 4 : 6; // lite: about a fifth of the triangles, for tablets
   for (let i = 0; i < layers; i++) {
     const t = i / (layers - 1);
-    const r = lerp(2.4, 0.6, t), h = lerp(2.8, 1.9, t), y = 1.3 + i * 1.35;
-    const seg = 11;
-    const cone = new THREE.ConeGeometry(r, h, seg, 2, true);
+    const r = lerp(2.4, 0.6, t), h = lerp(2.8, 1.9, t) * (lite ? 1.25 : 1), y = 1.3 + i * 1.35 * 5 / (layers - 1);
+    const seg = lite ? 7 : 11;
+    const cone = new THREE.ConeGeometry(r, h, seg, lite ? 1 : 2, true);
     // ragged branch tips that hang down under their snow
     const p = cone.attributes.position;
     for (let k = 0; k < p.count; k++) {
@@ -136,10 +136,10 @@ export class TreeGrid {
 export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p.offMin); }
 
 export function buildForest(scene, quality, grid) {
-  const count = { low: 3500, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
+  const count = { low: 3000, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
   const r = rng(1234);
   const mats = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
-  const geo = pineGeometry();
+  const geo = pineGeometry(1, quality === 'low');
   const inst = new THREE.InstancedMesh(geo, mats, count);
   inst.castShadow = quality === 'high' || quality === 'ultra';
   inst.receiveShadow = false;

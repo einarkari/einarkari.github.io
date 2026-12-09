@@ -1,8 +1,9 @@
 // Fannfell: the mountain's shape, the groomed parks cut into it, and the snow surface.
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
-import { PARKS } from './parks.js?v=4';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=4';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PARKS } from './parks.js?v=5';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=5';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -382,14 +383,18 @@ function fineCells() {
   return cells;
 }
 
-/** build the whole mountain; onProgress(0..1). Yields to the browser between chunks. */
+/** build the whole mountain; onProgress(0..1). Yields to the browser between chunks.
+ * Draw calls are what hurt tablets most, so the coarse ground is merged into big blocks, and the detailed park cells
+ * only show near the camera; farther away each block of park cells is one merged, lighter mesh. Call lod(cameraPos) often. */
 export async function buildTerrain(scene, quality, onProgress = () => {}) {
   const mat = makeSnowMaterial();
   const group = new THREE.Group();
   const fine = fineCells();
   const inFine = (x, z) => fine.has(Math.floor((x - AREA.x0) / 64) + ',' + Math.floor((z - AREA.z0) / 64));
-  const CH = 256;
+  const CH = 256, BLOCK = 768;
   const coarse = quality === 'low' ? 8 : 4;
+  const LODR = { low: 170, medium: 280, high: 420, ultra: 650 }[quality] || 420; // metres of full detail around the camera
+  const blockOf = (x, z) => Math.floor((x - AREA.x0) / BLOCK) + ',' + Math.floor((z - AREA.z0) / BLOCK);
   const jobs = [];
   for (let x = AREA.x0; x < AREA.x1; x += CH) for (let z = AREA.z0; z < AREA.z1; z += CH) jobs.push({ k: 'c', x, z });
   for (const [key, step] of fine) {
@@ -397,22 +402,41 @@ export async function buildTerrain(scene, quality, onProgress = () => {}) {
     jobs.push({ k: 'f', x: AREA.x0 + i * 64, z: AREA.z0 + j * 64, step: quality === 'low' ? step * 2 : step });
   }
   jobs.push({ k: 'o' });
+  const mesh = g => { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); return m; };
+  const coarseG = new Map(), blocks = new Map(), cells = [];
   let done = 0, last = performance.now();
   for (const j of jobs) {
-    let g;
-    if (j.k === 'c') g = gridGeometry(j.x, j.z, CH, coarse, inFine, 2, meshHeight, groomAt);
-    else if (j.k === 'f') g = gridGeometry(j.x, j.z, 64, j.step, null, 1.2, meshHeight, groomAt);
-    else g = outerGeometry();
-    const m = new THREE.Mesh(g, mat);
-    m.receiveShadow = true;
-    m.matrixAutoUpdate = false;
-    group.add(m);
+    if (j.k === 'c') {
+      const b = blockOf(j.x, j.z);
+      if (!coarseG.has(b)) coarseG.set(b, []);
+      coarseG.get(b).push(gridGeometry(j.x, j.z, CH, coarse, inFine, 2, meshHeight, groomAt));
+    } else if (j.k === 'f') {
+      const hi = mesh(gridGeometry(j.x, j.z, 64, j.step, null, 1.2, meshHeight, groomAt));
+      const loGeo = gridGeometry(j.x, j.z, 64, 4, null, 1.6, meshHeight, groomAt);
+      const lo = mesh(loGeo);
+      const b = blockOf(j.x, j.z);
+      if (!blocks.has(b)) blocks.set(b, { geos: [], cells: [], m: null });
+      blocks.get(b).geos.push(loGeo);
+      const c = { x: j.x + 32, z: j.z + 32, hi, lo };
+      hi.visible = lo.visible = false;
+      blocks.get(b).cells.push(c); cells.push(c);
+    } else mesh(outerGeometry());
     done++;
     if (performance.now() - last > 40) { onProgress(done / jobs.length); await new Promise(r => setTimeout(r, 0)); last = performance.now(); }
   }
+  for (const list of coarseG.values()) { mesh(mergeGeometries(list)); list.forEach(g => g.dispose()); }
+  for (const B of blocks.values()) { B.m = mesh(mergeGeometries(B.geos)); B.geos = null; }
   onProgress(1);
   scene.add(group);
-  return { group, mat };
+  const lod = cam => {
+    for (const B of blocks.values()) {
+      let near = false;
+      for (const c of B.cells) { c.d = Math.hypot(c.x - cam.x, c.z - cam.z) - 45; if (c.d < LODR) near = true; }
+      B.m.visible = !near;
+      for (const c of B.cells) { c.hi.visible = near && c.d < LODR; c.lo.visible = near && c.d >= LODR; }
+    }
+  };
+  return { group, mat, lod };
 }
 
 /** the far mountains all around, at low detail */
