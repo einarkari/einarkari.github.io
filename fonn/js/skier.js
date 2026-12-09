@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js?v=5';
+import { clamp, lerp, damp } from './util.js?v=6';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -21,6 +21,61 @@ export const DEFAULT_LOOK = {
   skis: { top: '#e8402e', base: '#16181c', accent: '#ffffff', pattern: 'stripe', label: 'FÖNN' },
   poles: { color: '#b9c0c9' },
 };
+
+// ------------------------------------------------------------------ the face
+// One sculpted mesh (one draw call): jaw and chin, cheekbones, a nose with nostrils, lips, ears, painted with vertex colours
+// (cold-flushed cheeks, darker lips, shadowed nostrils). The goggles cover the eyes, as on the hill.
+function faceGeometry() {
+  const g = new THREE.SphereGeometry(0.1, 64, 48);
+  const p = g.attributes.position, col = new Float32Array(p.count * 3);
+  const gs = (a, b, sa, sb) => Math.exp(-(a * a) / (sa * sa) - (b * b) / (sb * sb));
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const front = clamp(z / 0.1, 0, 1) ** 1.5; // 1 at the face, 0 at the sides
+    const low = clamp(-y / 0.1, 0, 1);
+    // jaw: squarer lower face, flatter sides, chin forward
+    x *= 1 - 0.14 * low;
+    z *= 1 - 0.1 * low * (1 - front);
+    z += 0.01 * low * front;
+    z += 0.012 * gs(x, y + 0.082, 0.026, 0.016) * front; // chin
+    z += 0.008 * (gs(x - 0.042, y + 0.015, 0.02, 0.016) + gs(x + 0.042, y + 0.015, 0.02, 0.016)) * front; // cheekbones
+    // nose: a ridge from under the goggles widening to a rounded tip, with nostril wings
+    const ny = y + 0.012;
+    z += 0.03 * gs(x, ny, 0.008 + Math.max(0, -ny) * 0.3, 0.03) * front * (ny < 0.02 ? 1 : 0.6);
+    z += 0.008 * gs(x, y + 0.036, 0.009, 0.007) * front; // tip
+    z += 0.009 * (gs(x - 0.013, y + 0.038, 0.007, 0.006) + gs(x + 0.013, y + 0.038, 0.007, 0.006)) * front; // wings
+    z -= 0.004 * gs(x, y + 0.046, 0.016, 0.003) * front; // under the nose
+    // lips: upper and lower, with the mouth line between
+    const upper = gs(x, y + 0.054, 0.02, 0.005) * front, lower = gs(x, y + 0.066, 0.018, 0.006) * front;
+    z += 0.006 * upper + 0.007 * lower;
+    const mouth = gs(x, y + 0.06, 0.019, 0.0016) * front;
+    z -= 0.004 * mouth;
+    z -= 0.005 * gs(x, y + 0.074, 0.02, 0.004) * front; // under the lip
+    // ears
+    const ear = gs(Math.abs(x) - 0.09, y + 0.005, 0.014, 0.028) * (1 - front);
+    x += Math.sign(x) * 0.014 * ear;
+    p.setXYZ(i, x * 0.92, y * 1.08, z);
+    // colours: wind-flushed cheeks and nose, darker lips, shadowed nostrils and mouth, a hint of stubble
+    const lip = upper + lower;
+    const cheek = gs(Math.abs(x) - 0.045, y + 0.022, 0.024, 0.02) * front + 0.6 * gs(x, y + 0.033, 0.012, 0.01) * front;
+    const nostril = (gs(x - 0.01, y + 0.043, 0.004, 0.0028) + gs(x + 0.01, y + 0.043, 0.004, 0.0028)) * front;
+    const stubble = clamp((-y - 0.045) / 0.03, 0, 1) * front * (1 - Math.min(1, lip * 1.5));
+    // painted-in form shadows (cheap ambient occlusion): beside the nose, smile lines, under the lip, under the jaw, the sides
+    const ax = Math.abs(x);
+    const ao = 0.16 * gs(ax - 0.017, y + 0.022, 0.006, 0.02) * front
+      + 0.1 * gs(ax - (0.022 + Math.max(0, -y - 0.04) * 0.5), y + 0.052, 0.005, 0.014) * front
+      + 0.14 * gs(x, y + 0.075, 0.02, 0.004) * front
+      + 0.25 * clamp((-y - 0.083) / 0.015, 0, 1)
+      + 0.1 * (1 - front) * (1 - clamp(y / 0.05, 0, 1));
+    let r = 1 - ao - 0.02 * cheek - 0.55 * nostril - 0.2 * lip - 0.6 * mouth - 0.12 * stubble;
+    let gg = 1 - ao - 0.17 * cheek - 0.62 * nostril - 0.45 * lip - 0.65 * mouth - 0.12 * stubble;
+    let bb = 1 - ao - 0.15 * cheek - 0.62 * nostril - 0.38 * lip - 0.65 * mouth - 0.1 * stubble;
+    col[i * 3] = clamp(r, 0, 1); col[i * 3 + 1] = clamp(gg, 0, 1); col[i * 3 + 2] = clamp(bb, 0, 1);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
 
 // ------------------------------------------------------------------ geometry helpers
 function lathe(points, seg = 18) {
@@ -199,7 +254,7 @@ function geos() {
     glove: (() => { const g = new THREE.SphereGeometry(0.05, 14, 10); g.scale(0.9, 1.35, 0.95); g.translate(0, 0.035, 0); return g; })(),
     cuff: puffyLimb(0.06, 0.05, 0.052),
     boot: (() => { const g = new THREE.BoxGeometry(0.115, 0.17, 0.31, 2, 2, 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (y > 0) p.setZ(i, z * 0.75 - 0.02); } g.computeVertexNormals(); g.translate(0, 0.085, 0.02); return g; })(),
-    head: (() => { const g = new THREE.SphereGeometry(0.1, 24, 18); g.scale(0.92, 1.08, 1); return g; })(),
+    head: faceGeometry(),
     helmet: (() => { const g = new THREE.SphereGeometry(0.128, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.63); g.scale(1, 1.02, 1.12); g.translate(0, 0.02, -0.005); return g; })(),
     beanie: (() => { const g = new THREE.SphereGeometry(0.118, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55); g.scale(1, 1.15, 1.06); g.translate(0, 0.02, 0); return g; })(),
     pom: new THREE.SphereGeometry(0.035, 10, 8),
@@ -210,7 +265,7 @@ function geos() {
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
-    shoulder: (() => { const g = new THREE.SphereGeometry(0.07, 18, 12); g.scale(1, 0.82, 1); return g; })(),
+    shoulder: (() => { const g = new THREE.SphereGeometry(0.06, 18, 12); g.scale(1, 0.75, 0.95); return g; })(),
     pantCuff: lathe([[0.075, 0.12], [0.088, 0.06], [0.1, 0.0], [0.094, -0.01], [0.07, 0.02]], 20),
     thumb: (() => { const g = new THREE.CapsuleGeometry(0.016, 0.04, 4, 8); g.rotateZ(0.6); g.translate(0.035, 0.03, 0.02); return g; })(),
     vent: new THREE.BoxGeometry(0.012, 0.006, 0.09),
@@ -263,7 +318,7 @@ export class Skier {
       jacket: this._mat('jacket', { roughness: 0.62, sheen: 0.6, sheenRoughness: 0.45, sheenColor: new THREE.Color('#ffffff') }, THREE.MeshPhysicalMaterial),
       jacket2: this._mat('jacket2', { roughness: 0.6, sheen: 0.5, sheenRoughness: 0.5 }, THREE.MeshPhysicalMaterial),
       pants: this._mat('pants', { roughness: 0.78, sheen: 0.4, sheenRoughness: 0.6 }, THREE.MeshPhysicalMaterial),
-      skin: this._mat('skin', { roughness: 0.6 }),
+      skin: this._mat('skin', { roughness: 0.55, vertexColors: true }),
       helmet: this._mat('helmet', { roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 }, THREE.MeshPhysicalMaterial),
       frame: this._mat('frame', { roughness: 0.4 }),
       lens: this._mat('lens', { roughness: 0.06, metalness: 0.9, iridescence: 0.8, iridescenceIOR: 1.6, side: THREE.DoubleSide, envMapIntensity: 1.4 }, THREE.MeshPhysicalMaterial),
@@ -325,8 +380,8 @@ export class Skier {
     this.body.add(head); this.parts.head = head;
     const hm = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; head.add(m); return m; };
     hm(g.head, M.skin);
-    // neck gaiter pulled up over the chin, like most riders on a cold day
-    this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.08, 0.002);
+    // neck gaiter worn down around the neck so the face shows
+    this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.155, -0.004); this.parts.gaiter.scale.set(0.82, 0.8, 0.8);
     this.parts.helmet = hm(g.helmet, M.helmet);
     // vents across the top of the helmet
     for (const vx of lite ? [] : [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }

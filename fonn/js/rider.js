@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=5';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=5';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX } from './terrain.js?v=6';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=6';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -95,6 +95,7 @@ export class Rider {
     dt = Math.min(dt, 0.05);
     const steps = Math.ceil(dt / (1 / 240));
     const h = dt / steps;
+    this.lastInpX = inp.x;
     for (let i = 0; i < steps; i++) {
       if (this.state === 'ground') this._ground(h, inp);
       else if (this.state === 'air') this._air(h, inp);
@@ -192,6 +193,8 @@ export class Rider {
     const cda = lerp(0.72, 0.2, this.tuck) * (1 - 0.1 * this.stats.speed) - this.charge * 0.15;
     const kd = 0.5 * 1.2 * cda / 80;
     v.multiplyScalar(1 - kd * v.length() * dt);
+    // rail magnet: heading at a rail or box, the line is pulled onto it so it is easy to hit on a touch screen
+    if (Math.abs(inp.x) < 0.5) this._railAssist(v, dt);
     // nearly stopped on the flat: settle
     if (sp < 0.15 && n.y > 0.995 && !inp.x && !inp.y) v.multiplyScalar(0.9);
     // move
@@ -385,6 +388,32 @@ export class Rider {
   }
 
   // ------------------------------------------------------------------ rails and boxes
+  _railAssist(v, dt) {
+    const rails = this.o.rails;
+    if (!rails) return;
+    const p = this.pos;
+    let best = null, bd = 1e9;
+    for (const r of rails) {
+      if (this.railCool.has(r)) continue;
+      _c.subVectors(p, r.a);
+      const t = _c.dot(r.dir); // metres along the rail (negative = before it)
+      if (t < -16 || t > 0.5) continue; // only on the approach
+      if (v.dot(r.dir) < 3) continue; // must be riding its way
+      _d.copy(r.a).addScaledVector(r.dir, t); // closest point on the rail's line
+      const lat = Math.hypot(p.x - _d.x, p.z - _d.z);
+      if (lat > 2.4 || t < 0 && lat > 0.8 - t * 0.12 + 0.6) continue;
+      if (lat < bd) { bd = lat; best = r; }
+    }
+    if (!best) return;
+    // sideways offset from the rail line (rails run straight down the fall line)
+    const r = best, dx = (r.a.x + r.dir.x * (p.z - r.a.z) / Math.max(0.1, r.dir.z)) - p.x;
+    const want = clamp(dx * 2.6, -3.2, 3.2);
+    v.x += clamp(want - v.x, -6 * dt, 6 * dt);
+    // and point the skis along it so the edges don't fight the pull
+    const yaw = Math.atan2(r.dir.x, r.dir.z) + Math.atan2(want, Math.max(3, v.dot(r.dir))) * (this.switch ? -1 : 1) + (this.switch ? Math.PI : 0);
+    this.heading = wrapPi(this.heading + clamp(wrapPi(yaw - this.heading), -2.5 * dt, 2.5 * dt));
+  }
+
   _railCheck(grounded) {
     const rails = this.o.rails;
     if (!rails) return false;
@@ -392,7 +421,7 @@ export class Rider {
     for (const r of rails) {
       if (this.railCool.has(r)) continue;
       // quick reject
-      if (Math.abs(p.x - r.a.x) > 2 || p.z < Math.min(r.a.z, r.b.z) - 1 || p.z > Math.max(r.a.z, r.b.z) + 1) continue;
+      if (Math.abs(p.x - r.a.x) > 2.5 || p.z < Math.min(r.a.z, r.b.z) - 1 || p.z > Math.max(r.a.z, r.b.z) + 1) continue;
       _c.subVectors(p, r.a);
       const t = _c.dot(r.dir);
       if (t < -0.05 || t > r.len - 0.3) continue;
@@ -401,7 +430,7 @@ export class Rider {
       const top = _d.y + (r.type === 'rail' ? 0.0 : 0.0);
       const dy = p.y - top;
       const along = v.dot(r.dir);
-      if (lat > (r.type === 'box' ? 0.42 : 0.34) || dy < -0.3 || dy > 0.35 || along < 2) continue;
+      if (lat > (r.type === 'box' ? 0.8 : 0.65) || dy < -0.45 || dy > 0.5 || along < 2) continue;
       if (!grounded && v.y > 1.5) continue;
       // lock on
       const fwdR = _a.set(0, 0, 1).applyQuaternion(this.q);
@@ -414,7 +443,7 @@ export class Rider {
       else { stance = 'side'; ang = sinA > 0 ? -Math.PI / 2 : Math.PI / 2; }
       const spinOn = this.air ? Math.round(Math.abs(this.air.yaw) / (Math.PI / 2)) * 90 : 0;
       const name = (spinOn >= 180 ? `${spinOn - (stance === 'side' ? 0 : 0)} On ` : '') + (stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (stance === 'sw' ? 'Switch 50-50' : '50-50'));
-      this.grind = { r, t, along, stance, ang, name, dist: 0, spinOn, wasAir: !grounded };
+      this.grind = { r, t, along, stance, ang, name, dist: 0, spinOn, wasAir: !grounded, turnHeld: Math.abs(this.lastInpX || 0) > 0.3 };
       this.air = null;
       this.state = 'grind';
       this.pos.copy(_d);
@@ -434,11 +463,20 @@ export class Rider {
     this.pos.copy(r.a).addScaledVector(r.dir, g.t);
     this.vel.copy(r.dir).multiplyScalar(g.along);
     // orientation: along the rail, turned by the stance
-    const yaw = Math.atan2(r.dir.x, r.dir.z) + g.ang;
+    const yaw = Math.atan2(r.dir.x, r.dir.z) + (g.angS === undefined ? g.ang : g.angS);
     this.heading = yaw;
     _q.setFromAxisAngle(UP, yaw);
     this.q.copy(_q);
     this.edge = damp(this.edge, Math.sin(this.t = (this.t || 0) + dt * 3) * 0.08, 4, dt);
+    // left / right on the rail turns the skis across it (50-50 -> lipslide / boardslide) and back
+    if (Math.abs(inp.x) > 0.6 && !g.turnHeld) {
+      g.turnHeld = true;
+      if (g.stance === 'side') { g.stance = Math.cos(g.ang0 || 0) < 0 ? 'sw' : 'fwd'; g.ang = g.stance === 'sw' ? Math.PI : 0; }
+      else { g.ang0 = g.ang; g.stance = 'side'; g.ang = (inp.x > 0 ? -1 : 1) * Math.PI / 2; }
+      g.name = (g.spinOn >= 180 ? `${g.spinOn} On ` : '') + (g.stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (g.stance === 'sw' ? 'Switch 50-50' : '50-50'));
+      if (this.o.sound) this.o.sound.thump(0.15);
+    } else if (Math.abs(inp.x) < 0.3) g.turnHeld = false;
+    g.angS = g.angS === undefined ? g.ang : g.angS + clamp(wrapPi(g.ang - g.angS), -9 * dt, 9 * dt);
     if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.5);
     const off = g.t > r.len || g.t < 0 || Math.abs(g.along) < 0.5;
     const popped = !inp.jump && this.charge > 0;

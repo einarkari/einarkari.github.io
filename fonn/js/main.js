@@ -1,18 +1,18 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=5';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=5';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=5';
-import { Skier, SKIER_OPTS } from './skier.js?v=5';
-import { Rider } from './rider.js?v=5';
-import { Tracks, Spray, Snowfall } from './fx.js?v=5';
-import { Input } from './input.js?v=5';
-import { Sound } from './audio.js?v=5';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=5';
-import { Account, cleanName } from './account.js?v=5';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=5';
-import { Thumbs } from './thumbs.js?v=5';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=5';
+import { PARKS, SUMMIT } from './parks.js?v=6';
+import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=6';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=6';
+import { Skier, SKIER_OPTS } from './skier.js?v=6';
+import { Rider } from './rider.js?v=6';
+import { Tracks, Spray, Snowfall } from './fx.js?v=6';
+import { Input } from './input.js?v=6';
+import { Sound } from './audio.js?v=6';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=6';
+import { Account, cleanName } from './account.js?v=6';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=6';
+import { Thumbs } from './thumbs.js?v=6';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=6';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);

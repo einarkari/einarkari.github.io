@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=5';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=5';
+import { PARKS } from './parks.js?v=6';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=6';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
