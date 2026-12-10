@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=10';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=10';
+import { PARKS } from './parks.js?v=11';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=11';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -264,22 +264,26 @@ const TEX = {};
 export const FLOOD = { value: 0 };
 export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
-  const one = (k, url) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
-    .catch(() => { const t = new THREE.DataTexture(new Uint8Array([224, 224, 224, 255]), 1, 1); t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=10'), one('rock', 'tex/rock.jpg?v=10')]);
+  const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
+    .catch(() => { const t = new THREE.DataTexture(new Uint8Array(srgb ? [224, 224, 224, 255] : [128, 128, 255, 255]), 1, 1); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; TEX[k] = t; });
+  return Promise.all([one('snow', 'tex/snow.jpg?v=11'), one('rock', 'tex/rock.jpg?v=11'), one('powder', 'tex/powder.jpg?v=11'), one('snowN', 'tex/powder_n.jpg?v=11', false), one('rockN', 'tex/rock_n.jpg?v=11', false)]);
 })();
 
+const SNOW_MEAN_GLSL = '#define SNOW_MEAN 0.79\n';
 export function makeSnowMaterial(opts = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
   mat.onBeforeCompile = sh => {
     sh.uniforms.snowTex = { value: TEX.snow };
     sh.uniforms.rockTex = { value: TEX.rock };
+    sh.uniforms.snowN = { value: TEX.snowN };
+    sh.uniforms.powderTex = { value: TEX.powder };
+    sh.uniforms.rockN = { value: TEX.rockN };
     sh.uniforms.uFlood = FLOOD;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float groom;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uFlood;\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
+      .replace('#include <common>', SNOW_MEAN_GLSL + '#include <common>\nuniform float uFlood;\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nuniform sampler2D snowN;\nuniform sampler2D powderTex;\nuniform sampler2D rockN;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float slope = 1.0 - normalize(vWNrm).y;
@@ -309,7 +313,7 @@ export function makeSnowMaterial(opts = {}) {
           // photo snow: corduroy on the groomed runs (lines run down the hill), soft wind texture elsewhere
           float nearS = 1.0 - smoothstep(12.0, 90.0, dist0);
           float sCord = dot(texture2D(snowTex, vWPos.xz / 3.2).rgb, vec3(0.333)) / 0.875;
-          float sWild = dot(texture2D(snowTex, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 11.0).rgb, vec3(0.333)) / 0.875;
+          float sWild = dot(texture2D(powderTex, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 5.0).rgb, vec3(0.333)) / SNOW_MEAN;
           snow *= mix(1.0, sCord, 0.55 * vGroom * nearS) * mix(1.0, sWild, 0.18 * (1.0 - vGroom) * (1.0 - smoothstep(30.0, 200.0, dist0)));
           diffuseColor.rgb = mix(snow, rockC, gRock);
           float fw = fwidth(vWPos.x * 4.0);
@@ -328,6 +332,17 @@ export function makeSnowMaterial(opts = {}) {
           float k = mix(0.35, 0.9, gRock) * (0.35 + 0.65 * near);
           float cx = cos(vWPos.x * 25.13) * vGroom * 0.12 * (1.0 - smoothstep(3.0, 12.0, dist));
           vec3 dN = vec3(-gx * k - cx, 0.0, -gz * k);
+          // photo detail from the Higgsfield snow and basalt: crystals and wind ripples up close, cracks in the rock faces
+          vec2 sn = texture2D(snowN, vWPos.xz / 3.2).xy * 2.0 - 1.0;
+          vec2 sn2 = texture2D(snowN, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 0.9).xy * 2.0 - 1.0;
+          float nearN = 1.0 - smoothstep(6.0, 60.0, dist);
+          dN += vec3(sn.x + 0.6 * sn2.x, 0.0, -(sn.y + 0.6 * sn2.y)) * 0.35 * nearN * (1.0 - gRock);
+          if (gRock > 0.01) {
+            vec3 an = abs(normalize(vWNrm)); an = pow(an, vec3(4.0)); an /= (an.x + an.y + an.z);
+            vec2 rx = texture2D(rockN, vWPos.zy / 16.0).xy * 2.0 - 1.0, ry = texture2D(rockN, vWPos.xz / 16.0).xy * 2.0 - 1.0, rz = texture2D(rockN, vWPos.xy / 16.0).xy * 2.0 - 1.0;
+            vec3 rn = vec3(0.0, rx.y, rx.x) * an.x + vec3(ry.x, 0.0, ry.y) * an.y + vec3(rz.x, rz.y, 0.0) * an.z;
+            dN += rn * 1.1 * gRock * (1.0 - smoothstep(60.0, 500.0, dist));
+          }
           normal = normalize(normal + mat3(viewMatrix) * dN);
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>

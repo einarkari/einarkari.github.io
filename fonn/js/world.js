@@ -3,9 +3,11 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=10';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=10';
-import { rng, clamp, smooth, lerp } from './util.js?v=10';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PARKS } from './parks.js?v=11';
+import { floatGeometry } from './skier.js?v=11';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=11';
+import { rng, clamp, smooth, lerp } from './util.js?v=11';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -211,6 +213,43 @@ export class TreeGrid {
 // the lift runs straight, outside the widest swing of its winding run
 export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p.offMin); }
 
+// ------------------------------------------------------------------ near trees from Blender
+// models/trees.glb: a spruce and a fir built in Blender from whorls of branch cards (fonn/blender/tree.py). The cards use
+// tex/branches.png, two spruce branches modelled needle by needle with snow clumps and rendered top-down in Cycles,
+// with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
+const NEAR = { geos: null, mat: null };
+export const treesReady = Promise.all([
+  new GLTFLoader().loadAsync('models/trees.glb?v=11'),
+  new THREE.TextureLoader().loadAsync('tex/branches.png?v=11'),
+]).then(([gl, tex]) => {
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
+  gl.scene.updateMatrixWorld(true);
+  const byName = {};
+  gl.scene.traverse(o => { if (o.isMesh) { const g = floatGeometry(o.geometry); g.applyMatrix4(o.matrixWorld); byName[o.name] = g; } });
+  NEAR.geos = [byName.spruce, byName.fir].map(g => g && foliageNormals(g));
+  if (!NEAR.geos[0] || !NEAR.geos[1]) { NEAR.geos = null; return; }
+  NEAR.mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92, envMapIntensity: 0.5 });
+  // both sides of a branch card are lit as the side facing out of the crown (no dark, flipped undersides)
+  NEAR.mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;')); };
+  NEAR.mat.customProgramCacheKey = () => 'fonn-branches';
+}).catch(e => { console.warn('trees', e); NEAR.geos = null; });
+/** the best tree available: the Blender model, or the procedural one if it did not load */
+export function nearTree(v = 0) {
+  return NEAR.geos ? { geo: NEAR.geos[v], mat: NEAR.mat } : { geo: pineGeometry(1, false, v), mat: treeMaterial() };
+}
+/** branch cards get rounded-crown normals (soft light like a real tree), the trunk keeps its own */
+function foliageNormals(g) {
+  const p = g.attributes.position, uv = g.attributes.uv, n = g.attributes.normal;
+  let top = 0; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+  for (let i = 0; i < p.count; i++) {
+    if (uv.getY(i) < 0.13) continue; // bark
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z) || 1;
+    const out = new THREE.Vector3(x / r, 0.25 + 0.9 * (y / top), z / r).normalize();
+    n.setXYZ(i, out.x, out.y, out.z);
+  }
+  return g;
+}
+
 export function buildForest(scene, quality, grid) {
   const count = { low: 3000, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
   const r = rng(1234);
@@ -250,7 +289,8 @@ export function buildForest(scene, quality, grid) {
   }
   const meshes = [0, 1].map(v => {
     const mk = (lite) => {
-      const im = new THREE.InstancedMesh(pineGeometry(1, lite, v), mat, Math.max(1, spots[v].length));
+      const blend = !lite && NEAR.geos;
+      const im = new THREE.InstancedMesh(blend ? NEAR.geos[v] : pineGeometry(1, lite, v), blend ? NEAR.mat : mat, Math.max(1, spots[v].length));
       im.frustumCulled = false; // spread over the whole mountain; the list is re-sorted as the camera moves
       im.castShadow = !lite && quality !== 'low';
       im.receiveShadow = false;
@@ -304,7 +344,25 @@ export function buildForest(scene, quality, grid) {
 }
 
 // ------------------------------------------------------------------ textures for buildings and signs
+/** a photo texture from Higgsfield (tex/*.jpg), drawn into a canvas so it can be tinted; the canvas starts with
+ * a plain fill and the photo replaces it once it arrives */
+const IMGS = {};
+export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat = [1, 1] } = {}) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = tint || (srgb ? '#9a9a9a' : '#8080ff'); g.fillRect(0, 0, size, size);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.repeat.set(...repeat);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  const img = IMGS[url] || (IMGS[url] = new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }));
+  img.then(i => {
+    g.drawImage(i, 0, 0, size, size);
+    if (tint) { g.globalCompositeOperation = 'color'; g.fillStyle = tint; g.fillRect(0, 0, size, size); g.globalCompositeOperation = 'source-over'; }
+    t.needsUpdate = true;
+  }).catch(() => {});
+  return t;
+}
 export function woodTexture(base = '#5a3b28') {
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=11', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -418,7 +476,7 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=11', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];

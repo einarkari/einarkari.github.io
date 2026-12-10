@@ -5,10 +5,10 @@
 // town costs a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=10';
-import { height, centerX } from './terrain.js?v=10';
-import { chaletGeometry, woodTexture, pineGeometry, treeMaterial, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=10';
-import { rng, clamp, lerp } from './util.js?v=10';
+import { PARKS } from './parks.js?v=11';
+import { height, centerX } from './terrain.js?v=11';
+import { chaletGeometry, woodTexture, photoTexture, nearTree, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=11';
+import { rng, clamp, lerp } from './util.js?v=11';
 
 export const STREET = { x0: 150, x1: 505, z: 2078, half: 7 };
 export const BOUNDS = { x0: 132, x1: 528, z0: 2034, z1: 2132 };
@@ -20,26 +20,6 @@ export const BAR_DOOR_IN = { x: RX0 + 6, z: RZ0 + 1.4, heading: 0 };
 const M4 = (x, y, z, ry = 0, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(sx, sy, sz));
 const box = (w, h, d) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return g; };
 const cyl = (r0, r1, h, seg = 12) => { const g = new THREE.CylinderGeometry(r0, r1, h, seg); g.translate(0, h / 2, 0); return g; };
-
-function corrugatedTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-  const g = c.getContext('2d');
-  for (let x = 0; x < 256; x++) { const v = 205 + 40 * Math.sin(x / 256 * Math.PI * 2 * 52); g.fillStyle = `rgb(${v | 0},${v | 0},${v | 0})`; g.fillRect(x, 0, 1, 64); }
-  // a few streaks of weather
-  for (let i = 0; i < 30; i++) { g.fillStyle = `rgba(60,50,40,${Math.random() * 0.06})`; g.fillRect(Math.random() * 256, 0, 2 + Math.random() * 6, 64); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-function streetTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#d9dde3'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2400; i++) { const v = 190 + Math.random() * 60 | 0; g.fillStyle = `rgba(${v - 10},${v - 6},${v},0.35)`; g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 3, 1 + Math.random() * 2); }
-  // packed tyre ruts along the street
-  for (const y of [74, 100, 152, 178]) { g.fillStyle = 'rgba(140,140,150,0.13)'; g.fillRect(0, y, 256, 10); g.fillStyle = 'rgba(100,100,110,0.08)'; g.fillRect(0, y + 3, 256, 4); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return t;
-}
 
 // one texture for every sign in town
 const SIGNS = [
@@ -176,7 +156,7 @@ export function buildTown(scene, grid) {
     obstacles.push({ x0: x - 1, x1: x + 1, z0: z - 0.35, z1: z + 0.35 });
   }
   const mats = {
-    tin: new THREE.MeshStandardMaterial({ map: corrugatedTexture(), vertexColors: true, roughness: 0.55, metalness: 0.15 }),
+    tin: new THREE.MeshStandardMaterial({ map: photoTexture('tex/iron.jpg?v=11', { repeat: [2.9, 0.75] }), normalMap: photoTexture('tex/iron_n.jpg?v=11', { srgb: false, repeat: [2.9, 0.75] }), vertexColors: true, roughness: 0.55, metalness: 0.15 }),
     roof: new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     win: new THREE.MeshStandardMaterial({ color: 0x1c232c, emissive: 0xffa24a, emissiveIntensity: 0.12, roughness: 0.12, metalness: 0.4 }),
     frame: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
@@ -184,7 +164,7 @@ export function buildTown(scene, grid) {
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 }),
     sign: new THREE.MeshStandardMaterial({ map: signAtlas(), roughness: 0.6, emissive: 0xffffff, emissiveIntensity: 0.0 }),
-    street: new THREE.MeshStandardMaterial({ map: streetTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
+    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=11', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=11', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   mats.sign.emissiveMap = mats.sign.map;
   mats.street.userData.noShadow = true;
@@ -199,7 +179,7 @@ export function buildTown(scene, grid) {
   group.add(heads);
   // the town tree
   const tx = 395, tz = STREET.z, ty = height(tx, tz);
-  const tree = new THREE.Mesh(pineGeometry(1, false, 1), treeMaterial());
+  const nt = nearTree(1), tree = new THREE.Mesh(nt.geo, nt.mat);
   tree.position.set(tx, ty - 0.3, tz); tree.scale.setScalar(1.25);
   tree.castShadow = true;
   group.add(tree);

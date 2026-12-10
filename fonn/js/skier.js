@@ -2,8 +2,9 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp, smooth } from './util.js?v=10';
+import { clamp, lerp, damp, smooth } from './util.js?v=11';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -22,6 +23,49 @@ export const DEFAULT_LOOK = {
   skis: { top: '#e8402e', base: '#16181c', accent: '#ffffff', pattern: 'stripe', label: 'FÖNN' },
   poles: { color: '#b9c0c9' },
 };
+
+// ------------------------------------------------------------------ the Blender kit
+// models/rider.glb holds the clothes and gear modelled in Blender (fonn/blender/rider.py): the parka with drape folds,
+// baggy pants that stack over the boots, gloved fists, ski boots with buckles, a vented helmet, goggles with a nose cut,
+// skis and board with sidewalls, bindings, grips and baskets. Each piece sits in the same local space as the procedural
+// shape it replaces and carries baked ambient occlusion in its vertex colours. If it fails to load, the procedural shapes stay.
+let KIT = null;
+export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=11').then(gl => {
+  KIT = {};
+  gl.scene.updateMatrixWorld(true);
+  for (const node of gl.scene.children) {
+    const meshes = [];
+    node.traverse(o => { if (o.isMesh) meshes.push(o); });
+    const gs = meshes.map(m => {
+      const g = floatGeometry(m.geometry);
+      g.applyMatrix4(m.matrixWorld);
+      // glTF counts UVs from the top of the image; the rider's textures (ski skins, fabric) count from the bottom
+      const uv = g.attributes.uv;
+      if (uv) for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+      if (!g.attributes.color) whiteColor(g);
+      return g;
+    });
+    const g = gs.length > 1 ? mergeGeometries(gs, true) : gs[0];
+    if (g) { g.computeBoundingSphere(); KIT[node.name] = g; }
+  }
+}).catch(e => { console.warn('rider kit', e); KIT = null; });
+/** quantized glTF attributes back to plain floats, so transforms and the custom shaders work on them */
+export function floatGeometry(src) {
+  const g = src.clone();
+  for (const k of Object.keys(g.attributes)) if (!(g.attributes[k].array instanceof Float32Array)) g.setAttribute(k, deq(g.attributes[k]));
+  return g;
+}
+function deq(a) {
+  const n = a.count, s = a.itemSize, out = new Float32Array(n * s);
+  for (let i = 0; i < n; i++) for (let k = 0; k < s; k++) out[i * s + k] = a.getComponent(i, k);
+  return new THREE.BufferAttribute(out, s);
+}
+const kitLoaded = () => !!KIT;
+function whiteColor(g) {
+  if (g.attributes.color) return g;
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+  return g;
+}
 
 // ------------------------------------------------------------------ the face
 // One sculpted mesh (one draw call): jaw and chin, cheekbones, a nose with nostrils, lips, ears, painted with vertex colours
@@ -300,6 +344,8 @@ function fabrics() {
       const fold = fbm2(u * 3, v * 10, 3);
       return tw * 0.06 + Math.pow(fold, 1.4) * 3.0;
     }, 3.0, 2, 2),
+    // the Higgsfield ripstop photo as a fine weave (the folds themselves are modelled in Blender)
+    photoNylon: (() => { const t = new THREE.TextureLoader().load('tex/nylon_n.jpg?v=11'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 4; return t; })(),
     knit: normalTex(128, (u, v) => Math.abs(Math.sin(u * 40 * Math.PI)) * 0.35 + Math.abs(Math.sin(v * 40 * Math.PI)) * 0.2, 2.0, 3, 3),
   };
   return FAB;
@@ -378,6 +424,14 @@ function geos() {
     bootSole: (() => { const g = new THREE.BoxGeometry(0.12, 0.028, 0.33); g.translate(0, 0.014, 0.02); return g; })(),
     basket: (() => { const g = new THREE.CylinderGeometry(0.042, 0.042, 0.008, 14); g.translate(0, -1.02, 0); return g; })(),
   };
+  G.gloveR = G.glove;
+  if (KIT) {
+    const jp = { bandTorso: 1, collarTall: 2, upperArmBand: 3, foreArmBand: 0, shoulderBand: 0, cuff: 0 };
+    for (const [k, g] of Object.entries(KIT)) G[k === 'gloveL' ? 'glove' : k] = k in jp ? part(g, jp[k]) : g;
+    G.kit = true;
+  }
+  // every rider material reads vertex colours (baked occlusion), so the procedural pieces get plain white
+  for (const g of Object.values(G)) if (g && g.isBufferGeometry) whiteColor(g);
   return G;
 }
 
@@ -435,18 +489,20 @@ export class Skier {
       zip: this._mat('zip', { roughness: 0.4, metalness: 0.5, color: '#16181c' }),
     };
     if (M.skiTop.isMeshPhysicalMaterial) { M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15; }
+    for (const [k, m] of Object.entries(M)) if (k !== 'lens') m.vertexColors = true;
     this.jU = { uBand: { value: 0 }, uC2: { value: new THREE.Color() }, uZip: { value: new THREE.Color('#141518') } };
     jacketDetails(M.jacket, this.jU);
     this.wide = 0;
     const add = (name, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; m.receiveShadow = false; this.body.add(m); this.parts[name] = m; return m; };
     const F = fabrics();
     if (F) {
-      for (const k of ['jacket', 'jacket2']) { M[k].normalMap = F.nylon; M[k].normalScale.set(0.35, 0.35); }
+      for (const k of ['jacket', 'jacket2']) { M[k].normalMap = kitLoaded() ? F.photoNylon : F.nylon; M[k].normalScale.set(0.35, 0.35); }
       M.pants.normalMap = F.twill; M.pants.normalScale.set(0.4, 0.4);
       M.glove.normalMap = F.nylon; M.glove.normalScale.set(0.4, 0.4);
       M.strap.normalMap = F.knit;
     }
-    M.sole = this._mat('sole', { roughness: 0.9, color: '#1a1b1f' });
+    M.sole = this._mat('sole', { roughness: 0.9, color: '#1a1b1f', vertexColors: true });
+    const kit = !!g.kit;
     const torso = add('torso', g.torso, M.jacket);
     // chest pocket zip and a small brand patch
     const lite = SKIER_OPTS.lite; // tablets: skip the tiny details, every mesh is a draw call (twice with shadows)
@@ -467,12 +523,12 @@ export class Skier {
       add('ua' + s, g.upperArm, M.jacket);
       add('fa' + s, g.foreArm, M.jacket);
       add('cuff' + s, g.cuff, M.jacket2);
-      const hand = add('hand' + s, g.glove, M.glove);
-      if (!lite) { const th = new THREE.Mesh(g.thumb, M.glove); th.castShadow = this.shadows; if (s === 'R') th.scale.x = -1; hand.add(th); }
+      const hand = add('hand' + s, s === 'R' ? g.gloveR : g.glove, M.glove);
+      if (!lite && !kit) { const th = new THREE.Mesh(g.thumb, M.glove); th.castShadow = this.shadows; if (s === 'R') th.scale.x = -1; hand.add(th); }
       add('th' + s, g.thigh, M.pants);
       add('sh' + s, g.shin, M.pants);
-      const boot = add('boot' + s, g.boot, M.boot);
-      if (!lite) {
+      const boot = add('boot' + s, g.boot, kit ? [M.boot, M.sole] : M.boot);
+      if (!lite && !kit) {
         const strap = new THREE.Mesh(g.bootStrap, M.strap); strap.position.set(0, 0.152, -0.005); boot.add(strap);
         const sole = new THREE.Mesh(g.bootSole, M.sole); boot.add(sole);
       }
@@ -495,7 +551,7 @@ export class Skier {
     this.parts.gaiter = hm(g.gaiter, M.jacket2); this.parts.gaiter.position.set(0, -0.155, -0.004); this.parts.gaiter.scale.set(0.82, 0.8, 0.8);
     this.parts.helmet = hm(g.helmet, M.helmet);
     // vents across the top of the helmet
-    for (const vx of lite ? [] : [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }
+    for (const vx of lite || kit ? [] : [-0.04, 0, 0.04]) { const v = new THREE.Mesh(g.vent, M.strap); v.position.set(vx, 0.142, -0.005); v.rotation.x = 0.1; this.parts.helmet.add(v); }
     this.parts.beanie = hm(g.beanie, M.helmet);
     this.parts.pom = hm(g.pom, M.jacket2); this.parts.pom.position.set(0, 0.165, 0);
     const fr = hm(g.gogFrame, M.frame); fr.position.set(0, 0.015, 0.004); fr.rotation.y = 0;
