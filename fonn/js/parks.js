@@ -63,6 +63,24 @@ export const PARKS = [
       rail(250, 7, 12, 0.6), kick(255, -7, 9, 31, 7, 18, 14),
     ],
   },
+  {
+    id: 'town', name: 'Bærinn', sub: 'Town Park', cx: 430, windK: 0.45, z0: 1420, z1: 2030, hw: 26, lift: 46,
+    level: 'Intermediate', color: '#ffd166',
+    blurb: 'Comes down through the edge of town, past the houses, and finishes in the main street. Rails, boxes and jumps all the way down, two or three lines side by side.',
+    feats: [
+      rail(34, -9, 12, 0.45, 'box'), rail(36, 9, 14, 0.7),
+      kick(70, -7, 6, 27, 6, 9, 15), kick(72, 7, 7, 28, 6, 11, 15),
+      rail(124, -10, 16, 0.8), rail(127, 0, 12, 0.5, 'box'), rail(130, 10, 14, 0.6),
+      kick(172, 0, 8, 30, 7, 14, 14),
+      rail(232, -9, 18, 0.9), rail(236, 8, 12, 0.4, 'box'),
+      kick(272, -7, 7, 28, 6, 11, 15), kick(274, 7, 6, 27, 5, 9, 15),
+      rail(326, -10, 14, 0.6, 'box'), rail(328, 0, 20, 1.0), rail(331, 10, 12, 0.6),
+      kick(370, 0, 9, 31, 8, 16, 14),
+      rail(432, -8, 14, 0.7), rail(434, 8, 16, 0.5, 'box'),
+      kick(468, -7, 7, 28, 6, 11, 15), kick(470, 7, 6, 27, 5, 9, 15),
+      rail(526, 0, 18, 0.6, 'box'),
+    ],
+  },
 ];
 
 export const SUMMIT = { x: 0, z: 40 }; // free ride from the top of the mountain

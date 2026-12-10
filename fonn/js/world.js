@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=8';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=8';
-import { rng, clamp, smooth, lerp } from './util.js?v=8';
+import { PARKS } from './parks.js?v=9';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=9';
+import { rng, clamp, smooth, lerp } from './util.js?v=9';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -56,39 +56,115 @@ export function makeLights(scene, quality) {
 }
 
 // ------------------------------------------------------------------ trees
-export function pineGeometry(snowy = 1, lite = false) {
+// A conifer built from whorls of branches. Each whorl is an open cone whose rim alternates between
+// branch tips (long, hanging under their snow) and gaps (short, tucked up), so seen from the side the
+// tree has the ragged, layered outline of a real spruce instead of a stack of smooth cones.
+// variant 0: tall, narrow Norway spruce. variant 1: fuller, droopier fir.
+// lite: far away / tablets, about an eighth of the triangles with the same outline and colours.
+export function pineGeometry(snowy = 1, lite = false, variant = 0) {
+  const fir = variant === 1;
+  const R = rng(97 + variant * 31);
   const parts = [];
-  const green = new THREE.Color('#1d3b2c'), green2 = new THREE.Color('#2b5140'), snow = new THREE.Color('#eef3f8');
-  const trunk = new THREE.CylinderGeometry(0.12, 0.2, 2.4, lite ? 4 : 6, 1, lite);
-  trunk.translate(0, 1.2, 0);
-  paint(trunk, () => new THREE.Color('#3b2a20'));
+  const bark = new THREE.Color('#3a2a20'), bark2 = new THREE.Color('#5a4434');
+  const dark = new THREE.Color(fir ? '#14291f' : '#11251b'), mid = new THREE.Color(fir ? '#2b5340' : '#244a37');
+  const tipC = new THREE.Color(fir ? '#3f6d52' : '#386247'), snow = new THREE.Color('#eef3f8'), snowShade = new THREE.Color('#c9d6e6');
+  const top = fir ? 8.4 : 9.8, base = fir ? 1.0 : 1.25;
+  const trunk = new THREE.CylinderGeometry(0.06, 0.22, top - 0.6, lite ? 4 : 7, 1, true);
+  trunk.translate(0, (top - 0.6) / 2, 0);
+  const tp = trunk.attributes.position;
+  paint(trunk, k => bark.clone().lerp(bark2, 0.5 + 0.5 * Math.sin(tp.getX(k) * 40 + tp.getY(k) * 3)));
   parts.push(trunk);
-  const layers = lite ? 4 : 6; // lite: about a fifth of the triangles, for tablets
+  const layers = lite ? 5 : fir ? 10 : 12;
+  const nb = lite ? 6 : fir ? 11 : 10;           // branches per whorl
+  const hs = lite ? 1 : 2;                     // rings per whorl
+  const spacing = (top - base) / (layers + 0.8);
+  // the same branches in the same places whatever the detail, so the far trees match the near ones
+  const lenR = Array.from({ length: 16 * 12 }, () => 0.78 + R() * 0.44);
+  const rotR = Array.from({ length: 16 }, () => R() * Math.PI * 2);
+  const snowR = Array.from({ length: 16 * 12 }, () => R());
   for (let i = 0; i < layers; i++) {
     const t = i / (layers - 1);
-    const r = lerp(2.4, 0.6, t), h = lerp(2.8, 1.9, t) * (lite ? 1.25 : 1), y = 1.3 + i * 1.35 * 5 / (layers - 1);
-    const seg = lite ? 7 : 11;
-    const cone = new THREE.ConeGeometry(r, h, seg, lite ? 1 : 2, true);
-    // ragged branch tips that hang down under their snow
+    // a lite whorl stands for two or three real ones, so it is taller but follows the same outline
+    const rOut = 0.3 + (fir ? 2.75 : 2.45) * Math.pow(1 - t, fir ? 0.85 : 1.05) * (fir ? 1 - 0.15 * t * t : 1);
+    const h = spacing * (lite ? 2.9 : 2.2) * (1 - 0.3 * t) + 0.35;
+    const yb = base + i * spacing;
+    const seg = nb * 2;
+    const cone = new THREE.ConeGeometry(rOut, h, seg, hs, true);
     const p = cone.attributes.position;
+    const droop = (fir ? 0.34 : 0.24) * Math.min(h, 2.1);
     for (let k = 0; k < p.count; k++) {
-      const x = p.getX(k), z = p.getZ(k), yy = p.getY(k);
-      const ang = Math.atan2(z, x), rr = Math.hypot(x, z);
-      const tip = 1 + 0.22 * Math.sin(ang * 7 + i * 1.7) + 0.08 * Math.sin(ang * 13 + i);
-      if (yy < -h / 2 + 0.01) { p.setX(k, x * tip); p.setZ(k, z * tip); p.setY(k, yy - 0.3 - 0.25 * (tip - 1) * 2 + Math.sin(k * 2.3) * 0.08); }
-      else if (rr > 0.01) { const m = 1 + (tip - 1) * 0.4; p.setX(k, x * m); p.setZ(k, z * m); }
+      const row = Math.floor(k / (seg + 1)), xi = k % (seg + 1), v = row / hs;
+      if (v === 0) continue;
+      const tip = xi % 2 === 0, b = ((xi / 2) | 0) % nb;
+      const L = lenR[(i * 16 + b) % lenR.length];
+      let rs, dy;
+      if (v === 1) { rs = tip ? L : 0.62; dy = tip ? -droop * L : 0.12 * h; }
+      else { rs = tip ? 0.92 * L : 0.72; dy = tip ? 0.02 * h : 0.06 * h; }
+      p.setX(k, p.getX(k) * rs); p.setZ(k, p.getZ(k) * rs); p.setY(k, p.getY(k) + dy);
     }
     cone.computeVertexNormals();
-    cone.translate(0, y + h / 2, 0);
-    const nrm = cone.attributes.normal, pos = cone.attributes.position;
+    const uv = cone.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * seg * 0.5, uv.getY(k) * rOut * 0.6);
+    cone.rotateY(rotR[i % rotR.length]);
+    cone.translate(0, yb + h / 2, 0);
+    const nrm = cone.attributes.normal;
     paint(cone, k => {
-      const up = nrm.getY(k), rel = (pos.getY(k) - y) / h;
-      const s = clamp((up - 0.3) * 2.4 + rel * 0.5 - 0.1 + Math.sin(k * 1.9) * 0.12, 0, 1) * snowy;
-      return green.clone().lerp(green2, rel * 0.5 + Math.sin(k * 0.7) * 0.1).lerp(snow, s);
+      const row = Math.floor(k / (seg + 1)), xi = k % (seg + 1), v = row / hs;
+      const tip = xi % 2 === 0 && v > 0, b = ((xi / 2) | 0) % nb;
+      const sr = snowR[(i * 16 + b) % snowR.length];
+      // dark and shadowed in by the trunk, lighter new growth out at the tips
+      const c = dark.clone().lerp(mid, v * (tip ? 0.9 : 0.45)).lerp(tipC, tip && v === 1 ? 0.5 + 0.3 * sr : 0);
+      // snow sits in clumps on top of some branches, along the middle of the branch; the hanging tips stay green
+      const up = clamp((nrm.getY(k) - 0.12) * 2.2, 0, 1) * (1 - 0.35 * t);
+      let s = 0;
+      if (hs === 2 && v === 0.5) s = tip ? (sr > 0.25 ? 1.15 : 0.35) : 0.25;
+      else if (v === 1) s = tip ? (hs === 1 && sr > 0.25 ? 0.8 : 0.4 * sr) : 0.1;
+      return c.lerp(v === 1 ? snowShade : snow, clamp(s * up * snowy, 0, 0.9));
     });
     parts.push(cone);
   }
+  // the leader at the very top
+  const lead = new THREE.ConeGeometry(0.12, 1.1, lite ? 3 : 5, 1, true);
+  lead.translate(0, top + 0.1, 0);
+  paint(lead, () => tipC.clone().lerp(snow, 0.25 * snowy));
+  parts.push(lead);
   return mergeGeometries(parts.map(g => (g.index ? g.toNonIndexed() : g)));
+}
+
+// fine needles: light grey streaks running out along each branch, multiplied over the vertex colours
+let NEEDLES = null;
+export function needleTexture() {
+  if (NEEDLES) return NEEDLES;
+  const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d');
+  g.fillStyle = '#b4b4b4'; g.fillRect(0, 0, N, N);
+  const R = rng(4242);
+  g.lineCap = 'round';
+  for (let i = 0; i < 1400; i++) {
+    const x = R() * N, y = R() * N, l = 4 + R() * 9, a = (R() - 0.5) * 1.1, v = 130 + R() * 125 | 0;
+    g.strokeStyle = `rgba(${v},${v},${v},${0.55 + R() * 0.4})`; g.lineWidth = 0.8 + R() * 0.9;
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.sin(a) * l, y + oy + Math.cos(a) * l); g.stroke(); }
+  }
+  // a darker stem down the middle of each branch
+  const grd = g.createLinearGradient(0, 0, N, 0);
+  grd.addColorStop(0, 'rgba(0,0,0,0.16)'); grd.addColorStop(0.5, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.16)');
+  g.fillStyle = grd; g.fillRect(0, 0, N, N);
+  NEEDLES = new THREE.CanvasTexture(c); NEEDLES.wrapS = NEEDLES.wrapT = THREE.RepeatWrapping; NEEDLES.colorSpace = THREE.SRGBColorSpace; NEEDLES.anisotropy = 4;
+  return NEEDLES;
+}
+
+// needles show through the green, but snow lying on the branches stays clean white
+export function treeMaterial() {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: needleTexture(), roughness: 0.95, envMapIntensity: 0.55 });
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+      #ifdef USE_MAP
+        vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+        diffuseColor *= mix( sampledDiffuseColor, vec4( 1.0 ), smoothstep( 0.2, 0.6, vColor.b ) * 0.85 );
+      #endif`);
+  };
+  m.customProgramCacheKey = () => 'fonn-tree';
+  return m;
 }
 
 function birchGeometry() {
@@ -138,11 +214,10 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 export function buildForest(scene, quality, grid) {
   const count = { low: 3000, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
   const r = rng(1234);
-  const mats = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
-  const geo = pineGeometry(1, quality === 'low');
-  const inst = new THREE.InstancedMesh(geo, mats, count);
-  inst.castShadow = quality === 'high' || quality === 'ultra';
-  inst.receiveShadow = false;
+  const mat = treeMaterial();
+  // trees near the camera get the full branch-by-branch model, the rest a light copy of the same outline
+  const near = { low: 120, medium: 190, high: 250, ultra: 340 }[quality] || 220;
+  const spots = [[], []];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   let n = 0, tries = 0;
   const liftClear = (x, z) => PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 9 && z > pk.z0 - 25 && z < pk.z1 + 25);
@@ -157,7 +232,7 @@ export function buildForest(scene, quality, grid) {
     const pa = parkAt(x, z);
     if (pa && Math.abs(pa.d) < pa.p.hw + 14) continue;
     if (liftClear(x, z)) continue;
-    if (z > 1930 && Math.abs(x) < 420) continue; // village
+    if (inTown(x, z)) continue;
     if (Math.abs(x) < 26 && z < 140) continue;
     const e = 1.2;
     const sl = Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e);
@@ -167,18 +242,49 @@ export function buildForest(scene, quality, grid) {
     s.set(sc * (0.85 + r() * 0.3), sc * (0.9 + r() * 0.35), sc * (0.85 + r() * 0.3));
     p.set(x, y - 0.3, z);
     m.compose(p, q, s);
-    inst.setMatrixAt(n++, m);
+    // firs in the sheltered valley, spruce higher up
+    const v = r() < 0.35 + 0.3 * (1 - alt) * (z > 1300 ? 1 : 0.4) ? 1 : 0;
+    spots[v].push({ x, z, e: m.elements.slice() });
     grid.add(x, z, 0.55 * sc);
+    n++;
   }
-  inst.count = n;
-  inst.instanceMatrix.needsUpdate = true;
-  inst.computeBoundingSphere();
-  scene.add(inst);
+  const meshes = [0, 1].map(v => {
+    const mk = (lite) => {
+      const im = new THREE.InstancedMesh(pineGeometry(1, lite, v), mat, Math.max(1, spots[v].length));
+      im.frustumCulled = false; // spread over the whole mountain; the list is re-sorted as the camera moves
+      im.castShadow = !lite && quality !== 'low';
+      im.receiveShadow = false;
+      im.count = 0;
+      scene.add(im);
+      return im;
+    };
+    return { hi: mk(false), lo: mk(true), list: spots[v] };
+  });
+  let lx = 1e9, lz = 1e9;
+  const update = (cam, force) => {
+    const cx = cam.position.x, cz = cam.position.z;
+    if (!force && (cx - lx) ** 2 + (cz - lz) ** 2 < 24 * 24) return;
+    lx = cx; lz = cz;
+    const n2 = near * near;
+    for (const M of meshes) {
+      const H = M.hi.instanceMatrix.array, L = M.lo.instanceMatrix.array;
+      let h = 0, l = 0;
+      for (const t of M.list) {
+        if ((t.x - cx) ** 2 + (t.z - cz) ** 2 < n2) { H.set(t.e, h * 16); h++; }
+        else { L.set(t.e, l * 16); l++; }
+      }
+      M.hi.count = h; M.lo.count = l;
+      M.hi.instanceMatrix.clearUpdateRanges(); M.hi.instanceMatrix.addUpdateRange(0, h * 16);
+      M.lo.instanceMatrix.clearUpdateRanges(); M.lo.instanceMatrix.addUpdateRange(0, l * 16);
+      M.hi.instanceMatrix.needsUpdate = true; M.lo.instanceMatrix.needsUpdate = true;
+    }
+  };
+  update({ position: { x: 0, z: 0 } }, true);
   // birches around the jib garden
   const jib = PARKS.find(pk => pk.id === 'jib');
   const bc = 260;
   const birch = new THREE.InstancedMesh(birchGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), bc);
-  birch.castShadow = inst.castShadow;
+  birch.castShadow = quality === 'high' || quality === 'ultra';
   let b = 0;
   for (let i = 0; i < bc * 6 && b < bc; i++) {
     const side = r() < 0.5 ? -1 : 1;
@@ -194,11 +300,11 @@ export function buildForest(scene, quality, grid) {
   birch.instanceMatrix.needsUpdate = true;
   birch.computeBoundingSphere();
   scene.add(birch);
-  return { inst, birch, pine: geo };
+  return { meshes, birch, update, near };
 }
 
 // ------------------------------------------------------------------ textures for buildings and signs
-function woodTexture(base = '#5a3b28') {
+export function woodTexture(base = '#5a3b28') {
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -225,6 +331,61 @@ export function signTexture(title, sub, color = '#ff5a36', w = 1024, h = 256) {
 }
 
 // ------------------------------------------------------------------ village and chalets
+/** split a non-indexed geometry with groups into one geometry per group */
+export function splitGroups(geo) {
+  const out = [];
+  const groups = geo.groups.length ? geo.groups : [{ start: 0, count: geo.attributes.position.count, materialIndex: 0 }];
+  for (const gr of groups) {
+    const g = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(geo.attributes)) g.setAttribute(name, new THREE.BufferAttribute(a.array.slice(gr.start * a.itemSize, (gr.start + gr.count) * a.itemSize), a.itemSize));
+    out[gr.materialIndex] = g;
+  }
+  return out;
+}
+function tint(g, color) {
+  const n = g.attributes.position.count, c = new Float32Array(n * 3), col = new THREE.Color(color);
+  for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+const ni = g => (g.index ? g.toNonIndexed() : g);
+/** white frames and a sill around each window quad: the same quads, larger, just behind */
+export function frameOf(win) {
+  const g = win.clone(), p = g.attributes.position, n = g.attributes.normal;
+  for (let q = 0; q < p.count; q += 6) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let k = q; k < q + 6; k++) { cx += p.getX(k) / 6; cy += p.getY(k) / 6; cz += p.getZ(k) / 6; }
+    for (let k = q; k < q + 6; k++) {
+      const dx = p.getX(k) - cx, dy = p.getY(k) - cy, dz = p.getZ(k) - cz;
+      p.setXYZ(k, cx + dx * 1.28 - n.getX(k) * 0.008, cy + dy * 1.2 - (dy < 0 ? 0.08 : 0), cz + dz * 1.28 - n.getZ(k) * 0.008);
+    }
+  }
+  return g;
+}
+/** a bucket of geometries per material, merged into one mesh each at the end */
+export class Batch {
+  constructor() { this.b = new Map(); }
+  add(key, geo, matrix, color = '#ffffff') {
+    const g = ni(geo).clone();
+    if (matrix) g.applyMatrix4(matrix);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    tint(g, color);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+    (this.b.get(key) || this.b.set(key, []).get(key)).push(g);
+  }
+  build(mats, { shadow = true } = {}) {
+    const group = new THREE.Group();
+    for (const [key, list] of this.b) {
+      const m = new THREE.Mesh(mergeGeometries(list), mats[key]);
+      m.castShadow = shadow && !mats[key].userData.noShadow; m.receiveShadow = true;
+      m.name = key;
+      group.add(m);
+    }
+    return group;
+  }
+}
+// the town at the foot of the mountain: no forest here
+export function inTown(x, z) { return (z > 1930 && x > -440 && x < 640) || (z > 1860 && x > 340 && x < 560); }
 export function chaletGeometry(w, d, hWall, floors = 2) {
   // walls (group 0), roof (group 1), windows (group 2)
   const walls = new THREE.BoxGeometry(w, hWall, d);
@@ -266,20 +427,23 @@ export function chaletMaterials() {
 export function buildVillage(scene, grid) {
   const r = rng(99);
   const mats = chaletMaterials();
-  const group = new THREE.Group();
-  const geos = [chaletGeometry(9, 8, 6), chaletGeometry(12, 10, 8.4, 3), chaletGeometry(7, 7, 5.6), chaletGeometry(10, 14, 6)];
+  // every chalet merged into one mesh per material: three draw calls for the whole village
+  const B = new Batch();
+  const geos = [chaletGeometry(9, 8, 6), chaletGeometry(12, 10, 8.4, 3), chaletGeometry(7, 7, 5.6), chaletGeometry(10, 14, 6)].map(splitGroups);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
   for (let i = 0; i < 46; i++) {
     const x = lerp(-420, 420, r()), z = lerp(1985, 2210, r());
+    const gi = (r() * geos.length) | 0, ry = Math.round(r() * 3) * Math.PI / 2 + (r() - 0.5) * 0.2;
     if (Math.abs(x) < 40 && z < 2080) continue; // the plaza at the bottom of the runs
+    if (x > 120 && x < 560 && z > 2030 && z < 2145) continue; // the main street (town.js builds it)
     if (PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 14 && z < pk.z1 + 30)) continue;
     const pa = parkAt(x, z); if (pa && pa.w > 0.1) continue;
-    const m = new THREE.Mesh(geos[(r() * geos.length) | 0], mats);
-    m.position.set(x, natural(x, z) - 0.6, z);
-    m.rotation.y = Math.round(r() * 3) * Math.PI / 2 + (r() - 0.5) * 0.2;
-    m.castShadow = true; m.receiveShadow = true;
-    group.add(m);
+    m.compose(pos.set(x, natural(x, z) - 0.6, z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, ry), one);
+    geos[gi].forEach((g, k) => B.add(k, g, m));
     grid.add(x, z, 6.5);
   }
+  const group = B.build(mats);
+  group.name = 'village';
   scene.add(group);
   return group;
 }
@@ -335,42 +499,38 @@ function kickerMesh(p, f, mat, dyeMat) {
 function railMeshes(rails) {
   const metal = new THREE.MeshStandardMaterial({ color: 0xc8cdd4, metalness: 0.9, roughness: 0.28 });
   const post = new THREE.MeshStandardMaterial({ color: 0x2c2f36, metalness: 0.5, roughness: 0.5 });
-  const group = new THREE.Group();
+  const mats = { metal, post };
+  // merged in stretches of each park (a few draw calls per stretch), so far stretches can still be culled
+  const chunks = new Map();
+  const M = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3();
+  const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
   for (const R of rails) {
-    const col = new THREE.MeshStandardMaterial({ color: R.park.color, roughness: 0.55 });
+    const key = R.park.id + '|' + Math.floor((R.a.z - R.park.z0) / 180);
+    let B = chunks.get(key); if (!B) chunks.set(key, B = new Batch());
+    const sideKey = 'side:' + R.park.id;
+    if (!mats[sideKey]) mats[sideKey] = new THREE.MeshStandardMaterial({ color: R.park.color, roughness: 0.55 });
     const mid = R.a.clone().add(R.b).multiplyScalar(0.5);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), R.dir);
     if (R.type === 'rail') {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, R.len, 14), metal);
-      tube.position.copy(mid).y -= 0.04; tube.quaternion.copy(q);
-      tube.castShadow = true;
-      group.add(tube);
+      const q = new THREE.Quaternion().setFromUnitVectors(Y, R.dir);
+      B.add('metal', new THREE.CylinderGeometry(0.04, 0.04, R.len, 14), M.compose(P.copy(mid).setY(mid.y - 0.04), q, one));
       const n = Math.max(2, Math.round(R.len / 3) + 1);
       for (let i = 0; i < n; i++) {
         const pt = R.a.clone().lerp(R.b, (i + 0.5) / n);
         const gy = height(pt.x, pt.z);
         const h = pt.y - 0.08 - gy + 0.3;
-        const ps = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, h, 8), post);
-        ps.position.set(pt.x, gy - 0.3 + h / 2, pt.z); ps.castShadow = true;
-        group.add(ps);
+        B.add('post', new THREE.CylinderGeometry(0.035, 0.035, h, 8), M.makeTranslation(pt.x, gy - 0.3 + h / 2, pt.z));
       }
     } else {
       const w = 0.5;
-      const g = new THREE.BoxGeometry(w, 0.06, R.len);
-      const top = new THREE.Mesh(g, metal);
-      top.position.copy(mid).y -= 0.03;
-      top.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), R.dir);
-      top.castShadow = true;
-      group.add(top);
+      const q = new THREE.Quaternion().setFromUnitVectors(Z, R.dir);
+      B.add('metal', new THREE.BoxGeometry(w, 0.06, R.len), M.compose(P.copy(mid).setY(mid.y - 0.03), q, one));
       const gy = height(mid.x, mid.z);
       const hh = mid.y - 0.06 - gy + 0.4;
-      const side = new THREE.Mesh(new THREE.BoxGeometry(w - 0.04, hh, R.len), col);
-      side.position.set(mid.x, gy - 0.4 + hh / 2, mid.z);
-      side.quaternion.copy(top.quaternion);
-      side.castShadow = true;
-      group.add(side);
+      B.add(sideKey, new THREE.BoxGeometry(w - 0.04, hh, R.len), M.compose(P.set(mid.x, gy - 0.4 + hh / 2, mid.z), q, one));
     }
   }
+  const group = new THREE.Group();
+  for (const B of chunks.values()) group.add(B.build(mats));
   return group;
 }
 
@@ -461,28 +621,23 @@ export class DragLift {
     const steel = new THREE.MeshStandardMaterial({ color: 0x8b929b, roughness: 0.4, metalness: 0.8 });
     const n = Math.max(3, Math.round(this.len / 48));
     this.span = this.len / n;
+    // towers, arms, sheaves and cables merged: three draw calls per lift instead of a few dozen
+    const B = new Batch(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3();
+    const towerG = new THREE.CylinderGeometry(0.16, 0.22, 7.2, 10), collarG = new THREE.CylinderGeometry(0.26, 0.26, 1.0, 10), armG = new THREE.BoxGeometry(3.4, 0.18, 0.22);
+    const sheaveG = new THREE.CylinderGeometry(0.22, 0.22, 0.1, 14); sheaveG.rotateX(Math.PI / 2);
     for (let i = 0; i <= n; i++) {
       const z = this.zBottom - i * this.span;
       const gy = this.groundY(z, this.x);
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 7.2, 10), blue);
-      tower.position.set(this.x, gy + 3.4, z); tower.castShadow = true;
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 1.0, 10), red);
-      collar.position.set(this.x, gy + 0.3, z);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 0.22), blue);
-      arm.position.set(this.x, gy + 6.9, z); arm.castShadow = true;
-      this.group.add(tower, collar, arm);
-      for (const sx of [-1, 1]) {
-        const sheave = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 14), steel);
-        sheave.rotation.x = Math.PI / 2; sheave.position.set(this.x + sx * 1.3, gy + 6.65, z);
-        this.group.add(sheave);
-      }
+      B.add('blue', towerG, M.makeTranslation(this.x, gy + 3.4, z));
+      B.add('red', collarG, M.makeTranslation(this.x, gy + 0.3, z));
+      B.add('blue', armG, M.makeTranslation(this.x, gy + 6.9, z));
+      for (const sx of [-1, 1]) B.add('steel', sheaveG, M.makeTranslation(this.x + sx * 1.3, gy + 6.65, z));
     }
     // cables
     for (const cx of [this.trackX, this.downX]) {
       const pts = [];
       for (let z = this.zBottom; z >= this.zTop - 0.01; z -= 4) pts.push(new THREE.Vector3(cx, this.cableY(z), z));
-      const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.018, 4), steel);
-      this.group.add(cable);
+      B.add('steel', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.018, 4), null);
     }
     // stations: a hut at the bottom, a bull wheel at the top
     const mats = chaletMaterials();
@@ -490,11 +645,11 @@ export class DragLift {
     hut.position.set(this.x + this.side * 6, this.groundY(this.zBottom + 4, this.x + this.side * 6) - 0.3, this.zBottom + 4);
     hut.castShadow = true;
     this.group.add(hut);
-    for (const z of [this.zBottom, this.zTop]) {
-      const wheel = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.08, 6, 24), steel);
-      wheel.rotation.x = Math.PI / 2; wheel.position.set(this.x, this.groundY(z, this.x) + 6.7, z);
-      this.group.add(wheel);
-    }
+    const wheelG = new THREE.TorusGeometry(1.3, 0.08, 6, 24); wheelG.rotateX(Math.PI / 2);
+    for (const z of [this.zBottom, this.zTop]) B.add('steel', wheelG, M.makeTranslation(this.x, this.groundY(z, this.x) + 6.7, z));
+    red.userData.noShadow = true; steel.userData.noShadow = true;
+    const merged = B.build({ blue, red, steel });
+    for (const c of [...merged.children]) this.group.add(c);
     // the moving T-bars
     this.bars = [];
     const barGeo = mergeGeometries([

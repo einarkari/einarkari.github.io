@@ -1,19 +1,21 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=8';
-import { Atmos } from './atmos.js?v=8';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=8';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=8';
-import { Skier, SKIER_OPTS } from './skier.js?v=8';
-import { Rider } from './rider.js?v=8';
-import { Tracks, Spray, Snowfall } from './fx.js?v=8';
-import { Input } from './input.js?v=8';
-import { Sound } from './audio.js?v=8';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=8';
-import { Account, cleanName } from './account.js?v=8';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=8';
-import { Thumbs } from './thumbs.js?v=8';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=8';
+import { PARKS, SUMMIT } from './parks.js?v=9';
+import { Atmos } from './atmos.js?v=9';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=9';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, treeMaterial, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=9';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK } from './skier.js?v=9';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=9';
+import { PoolGame } from './pool.js?v=9';
+import { Rider } from './rider.js?v=9';
+import { Tracks, Spray, Snowfall } from './fx.js?v=9';
+import { Input } from './input.js?v=9';
+import { Sound } from './audio.js?v=9';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=9';
+import { Account, cleanName } from './account.js?v=9';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=9';
+import { Thumbs } from './thumbs.js?v=9';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=9';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -136,7 +138,7 @@ function buildLodge() {
   }
   // pines
   const pg = pineGeometry();
-  const pm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const pm = treeMaterial();
   const n = 140, inst = new THREE.InstancedMesh(pg, pm, n);
   inst.castShadow = true;
   const r = rng(5), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
@@ -234,7 +236,7 @@ function buildMapRuns(sc) {
 }
 
 // ------------------------------------------------------------------ distance culling (tablets: fewer draw calls)
-let terrain = null, cullT = 0, atmos = null, fences = null, wxT = 0;
+let terrain = null, cullT = 0, atmos = null, fences = null, wxT = 0, forest = null, town = null, bar = null, npc = null;
 const PROPS = [];
 const CULL = { low: 260, medium: 420, high: 650, ultra: 1e9 }[quality] || 650;
 function collectProps(roots) {
@@ -249,7 +251,7 @@ function collectProps(roots) {
     PROPS.push({ o, r, off, p: new THREE.Vector3() });
   };
   for (const root of roots) {
-    if (root.isInstancedMesh) continue;
+    if (root.isInstancedMesh || !root.visible) continue; // the bar is hidden until you walk in
     if (root.children.length > 3) root.children.forEach(add); else add(root);
   }
 }
@@ -274,20 +276,32 @@ async function buildMountain() {
   rails = pk.rails;
   progress(0.72, 'Planting the forest…');
   await frame();
-  buildForest(sc, quality, trees);
+  forest = buildForest(sc, quality, trees);
   progress(0.84, 'Lighting up the village…');
   await frame();
   buildVillage(sc, trees);
+  town = buildTown(sc, trees);
+  bar = buildBar(sc);
   lifts = PARKS.map(p => new DragLift(p, sc));
   collectProps(sc.children.filter(o => !before.has(o)));
   tracks = new Tracks(sc);
   spray = new Spray(sc);
   wsnow = new Snowfall(sc, quality === 'low' ? 900 : isTouch ? 1300 : 2400, 50);
-  const ov = params.has('time') || params.has('wx') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined } : null;
+  const ov = params.has('time') || params.has('wx') || params.has('aurora') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined, aurora: params.has('aurora') ? +params.get('aurora') : undefined } : null;
   atmos = new Atmos({ scene: sc, sky, lights, renderer, snow: wsnow, sunDir: SUN_DIR, override: ov });
   atmos.floodMats.push(FLOOD);
   me = new Skier(career.look());
   me.setEnv(env);
+  me.root.userData.keep = true;
+  bar.group.userData.keep = true;
+  // Bjössi behind the bar
+  const nl = JSON.parse(JSON.stringify(DEFAULT_LOOK));
+  Object.assign(nl, { jacket: { color: '#e8e2d6', color2: '#9b2d24', style: 'shell' }, pants: { color: '#2b2d33', style: 'slim' }, helmet: { color: '#4a3020', style: 'beanie' }, skin: '#d8a27e' });
+  npc = new Skier(nl, { shadows: true });
+  npc.setEnv(env);
+  npc.root.position.set(ROOM.x + ROOM.w / 2 - 3.4, 0, ROOM.z - 0.5);
+  npc.root.rotation.y = -Math.PI / 2;
+  bar.group.add(npc.root);
   sc.add(me.root);
   rider = new Rider({ rails, trees, tracks, spray, sound, onLand, onGrind, onBail, onLiftEnd });
   (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
@@ -339,7 +353,9 @@ async function boot() {
 let tab = 'home';
 let preview = null; // look being tried on in the lodge
 function showMenu(t = tab) {
+  leaveTownMode();
   state = 'menu'; leaveMap();
+  $('townBack').hidden = !townReturn;
   paused = false;
   input.enabled = false;
   document.body.classList.remove('riding');
@@ -369,7 +385,7 @@ function refreshTop() {
   $('partyBadge').hidden = !inParty;
   $('partyBadge').textContent = party.players.length;
   $('modeName').textContent = inParty ? 'Party' : 'Solo';
-  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all six parks';
+  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all seven parks, or hang out in town';
   $('partyCardT').textContent = inParty ? `Party ${party.code}` : 'Ride with friends';
   $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Make a party of up to 10 riders' : 'Sign in to make a party');
 }
@@ -652,6 +668,7 @@ party.on('state', (id, m) => {
   const r = remotes.get(id);
   if (!r || !Array.isArray(m.a)) return;
   r.samples.push({ t: performance.now(), a: m.a });
+  r.place = +m.a[0] > 2500 ? 'bar' : 'out';
   if (r.samples.length > 12) r.samples.shift();
   r.score = +m.a[14] || 0;
 });
@@ -659,6 +676,8 @@ party.on('event', (id, m) => {
   const p = party.player(id), e = m.e || {};
   if (!p) return;
   const col = PARTY_COLORS[p.color % 10];
+  if (e.k === 'pool') { if (e.to === party.myId) onPoolMsg(id, e); return; }
+  if (e.k === 'town') { feed(`${p.name} ${e.bar ? 'went into Kráin' : 'is walking around town'}`, col); return; }
   if (e.k === 'trick') feed(`${p.name}: ${String(e.name).slice(0, 40)} +${fmtInt(e.pts | 0)}`, col);
   else if (e.k === 'bail') feed(`${p.name} bailed`, col);
   else if (e.k === 'park') feed(`${p.name} dropped into ${String(e.name).slice(0, 20)}`, col);
@@ -676,6 +695,7 @@ function syncRemotes() {
       const sk = new Skier(career.look(p.equip || {}, p.skin));
       sk.setEnv(W.env);
       sk.root.visible = false;
+      sk.root.userData.keep = true;
       W.scene.add(sk.root);
       r = { sk, samples: [], score: 0, key: '', tag: null };
       remotes.set(p.id, r);
@@ -692,14 +712,22 @@ function sk_setLook(r, p) { r.sk.setLook(career.look(p.equip || {}, p.skin)); }
 function dropRemote(id) { const r = remotes.get(id); if (!r) return; W.scene.remove(r.sk.root); remotes.delete(id); renderRoster(); }
 function clearRemotes() { for (const id of [...remotes.keys()]) dropRemote(id); }
 
-const MODES = ['ground', 'air', 'grind', 'lift', 'crash'];
+const MODES = ['ground', 'air', 'grind', 'lift', 'crash', 'walk', 'sit'];
+const _qs = new THREE.Quaternion();
 const GRAB_CODES = [null, 'mute', 'safety', 'japan', 'tail'];
 let sendT = 0;
 function sendState(dt) {
-  if (!party.active || state !== 'ride') return;
+  if (!party.active || (state !== 'ride' && state !== 'town')) return;
   sendT -= dt;
   if (sendT > 0) return;
   sendT = 0.1;
+  if (state === 'town') {
+    const p = walker.pos, h = walker.heading, sp = walker.moved || 0;
+    _qs.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, h);
+    const r2 = x => Math.round(x * 100) / 100, r3 = x => Math.round(x * 1000) / 1000;
+    party.sendState([r2(p.x), r2(p.y), r2(p.z), r3(_qs.x), r3(_qs.y), r3(_qs.z), r3(_qs.w), r2(Math.sin(h) * sp), 0, r2(Math.cos(h) * sp), MODES.indexOf(walker.sitting ? 'sit' : 'walk'), 0, 0, 0, session.score]);
+    return;
+  }
   const p = rider.pos, q = rider.q, v = rider.vel;
   const r2 = x => Math.round(x * 100) / 100, r3 = x => Math.round(x * 1000) / 1000;
   const pose = me.p;
@@ -710,7 +738,8 @@ function updateRemotes(dt) {
   const now = performance.now(), t = now - 140;
   for (const r of remotes.values()) {
     const S2 = r.samples;
-    if (!S2.length || now - S2[S2.length - 1].t > 6000 || state !== 'ride') { r.sk.root.visible = false; continue; }
+    const myPlace = state === 'town' && place === 'bar' ? 'bar' : 'out';
+    if (!S2.length || now - S2[S2.length - 1].t > 6000 || (state !== 'ride' && state !== 'town') || (r.place || 'out') !== myPlace) { r.sk.root.visible = false; continue; }
     r.sk.root.visible = true;
     let a = S2[0], b = S2[0];
     for (let i = 0; i < S2.length - 1; i++) if (S2[i].t <= t && S2[i + 1].t >= t) { a = S2[i]; b = S2[i + 1]; break; }
@@ -722,6 +751,14 @@ function updateRemotes(dt) {
     _qa.set(A[3], A[4], A[5], A[6]).normalize(); _qb.set(B[3], B[4], B[5], B[6]).normalize();
     r.sk.root.quaternion.slerpQuaternions(_qa, _qb, k);
     const mode = MODES[B[10]] || 'ground', grab = GRAB_CODES[B[12]] || null;
+    if (mode === 'walk' || mode === 'sit') {
+      // on foot in town: step in time with how fast they move
+      const sp = Math.hypot(B[7], B[9]);
+      r.gait = (r.gait || 0) + sp * dt / (0.75 + 0.12 * sp) * Math.PI;
+      r.sk.pose(mode === 'sit' ? { mode: 'sit', stride: 0, armL: null, armR: null, legTuck: 0, flail: 0 } : { mode: 'walk', gait: r.gait, stride: Math.min(1.25, sp / 1.7), armL: null, armR: null, legTuck: 0, flail: 0, skiPitch: 0, skiYaw: 0, skiRoll: 0, lean: 0, side: 0, twist: 0, head: 0 });
+      r.sk.update(dt);
+      continue;
+    }
     if (mode === 'crash') r.sk.root.position.sub(_cv2.set(0, 0.85, 0).applyQuaternion(r.sk.root.quaternion));
     const P = { mode: mode === 'lift' ? 'lift' : 'ski', crouch: (B[11] || 30) / 100, side: (B[13] || 0) / 100 * 0.45, twist: -(B[13] || 0) / 100 * 0.3, legTuck: mode === 'air' ? (grab ? 1 : 0.35) : 0, flail: mode === 'crash' ? (Math.hypot(B[7], B[8], B[9]) < 2.5 ? 0.12 : 1) : mode === 'grind' ? 0.32 : 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0 };
     if (grab) { const g = { mute: { armR: [0.12, 0.54, 0.34] }, safety: { armR: [-0.21, 0.55, 0.04] }, japan: { armR: [0.13, 0.6, 0.22], skiPitch: 0.55 }, tail: { armL: [0.17, 0.74, -0.38], skiPitch: -0.5 } }[grab]; if (g.armR) P.armR = new THREE.Vector3(...g.armR); if (g.armL) P.armL = new THREE.Vector3(...g.armL); P.skiPitch = g.skiPitch || 0; }
@@ -750,6 +787,7 @@ let selPark = null;
 const SUMMIT_PARK = { id: 'summit', name: 'Toppurinn', sub: 'Summit free ride', level: 'Free ride', color: '#ffffff', blurb: 'The very top of Fannfell. Ski anywhere you like: trees, gullies, the open bowl, then drop into any park on the way down.' };
 function leaveMap() { renderer.toneMappingExposure = 0.9; if (mapRuns) mapRuns.visible = false; }
 function showParks() {
+  leaveTownMode(); townReturn = null;
   state = 'parks';
   input.enabled = false;
   closeModal();
@@ -873,7 +911,9 @@ function parkById(id) { return PARKS.find(p => p.id === id) || null; }
 function goRide(parkId) {
   rideParkId = parkId;
   const p = parkById(parkId);
+  townReturn = null;
   fadeThen(() => {
+    leaveTownMode();
     W.scene.fog.density = 0.00017;
     me.root.visible = true;
     me.setLook(career.look());
@@ -1202,8 +1242,11 @@ function ride(dt) {
   }
   // prompts
   const pr = $('prompt');
+  const TB = TOWN_BOUNDS, inTownNow = !near && rider.state === 'ground' && rider.speed < 6 && rider.pos.x > TB.x0 && rider.pos.x < TB.x1 && rider.pos.z > TB.z0 - 4 && rider.pos.z < TB.z1;
   if (near && rider.state === 'ground') { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Ride the ${esc(near.park.name)} drag lift`; pr.onclick = () => startLift(near); }
+  else if (inTownNow) { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Take your skis off and walk around town`; pr.onclick = () => walkIntoTown(); }
   else pr.hidden = true;
+  if (inTownNow && input.hit('KeyE')) walkIntoTown();
   if (rider.state === 'lift') {
     const L2 = rider.lift.L;
     const left = Math.max(0, (L2.len - rider.lift.u) / L2.speed);
@@ -1229,9 +1272,12 @@ setInterval(() => {
 }, 5000);
 
 function togglePause() {
-  if (state !== 'ride') return;
+  if (state !== 'ride' && state !== 'town') return;
   paused = !paused;
   $('pause').hidden = !paused;
+  $('pRespawn').hidden = state === 'town';
+  $('pTown').hidden = state === 'town';
+  $('pResume').querySelector('span').textContent = state === 'town' ? 'Back to town' : 'Keep riding';
   rider.frozen = paused;
   input.enabled = !paused;
   if (paused) sound.quiet();
@@ -1243,11 +1289,242 @@ $('pParks').onclick = () => { togglePause(); rider.frozen = false; bankCombo(); 
 $('pHow').onclick = () => openHowTo();
 $('pSettings').onclick = () => openSettings();
 $('pLobby').onclick = () => { togglePause(); rider.frozen = false; bankCombo(); showMenu('home'); };
+$('pTown').onclick = () => { togglePause(); rider.frozen = false; bankCombo(); enterTown(); };
+$('townCard').onclick = () => { sound.click(); enterTown(); };
+$('townBack').onclick = () => { sound.click(); enterTown(townReturn); };
 addEventListener('keydown', e => {
-  if (e.code === 'Escape' && state === 'ride' && paused && $('modal').hidden) togglePause();
+  if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused && $('modal').hidden) togglePause();
   else if (e.code === 'Escape' && !$('modal').hidden) closeModal();
   else if (e.code === 'Enter' && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
 });
+
+// ------------------------------------------------------------------ town: walk about, the bar, pool, the shop
+const walker = new Walker();
+let place = 'street', townReturn = null, townYaw = 0;
+const TOWN_SPAWN = { x: 318, z: 2078, heading: Math.PI / 2 };
+const outdoorVis = new Map();
+const pool = new PoolGame($('pool'));
+function setOutdoors(on) {
+  if (!on) {
+    outdoorVis.clear();
+    for (const c of W.scene.children) { if (c.userData.keep || c.isLight || c === lights.sun.target) continue; outdoorVis.set(c, c.visible); c.visible = false; }
+    bar.group.visible = true;
+  } else {
+    for (const [c, v] of outdoorVis) c.visible = v;
+    outdoorVis.clear();
+    bar.group.visible = false;
+  }
+}
+function setTouchLabels(townMode) {
+  document.querySelector('#touch .tgrab').textContent = townMode ? 'Run' : 'Grab';
+  document.querySelector('#touch .tlift').textContent = townMode ? 'Use' : 'Lift';
+}
+function leaveTownMode() {
+  if (pool.open_) pool.close(true);
+  if (place === 'bar') { setOutdoors(true); place = 'street'; }
+  document.body.classList.remove('intown', 'inbar');
+  setTouchLabels(false);
+  $('prompt').hidden = true;
+}
+function enterTown(at = null) {
+  const p = at || TOWN_SPAWN;
+  townReturn = null;
+  fadeThen(() => {
+    leaveTownMode();
+    place = 'street';
+    walker.spawn(p.x, height(p.x, p.z), p.z, p.heading ?? Math.PI / 2);
+    me.root.visible = true;
+    me.setLook(career.look());
+    me.pose(walker.pose()); me.update(0.016, true);
+    townCam(true);
+    state = 'town'; leaveMap();
+    paused = false;
+    W.scene.fog.density = 0.00017;
+    input.enabled = true;
+    input.clearHits();
+    $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
+    document.body.classList.add('riding', 'intown');
+    setTouchLabels(true);
+    $('hudPark').textContent = 'Þorpið';
+    sound.music(false); sound.quiet();
+    party.sendEvent({ k: 'town' });
+    renderRoster();
+  });
+}
+function walkIntoTown() {
+  const z = clamp(rider.pos.z, TOWN_BOUNDS.z0 + 1, TOWN_BOUNDS.z1 - 1);
+  bankCombo();
+  enterTown({ x: rider.pos.x, z, heading: rider.heading });
+}
+function barLights() {
+  lights.hemi.color.set('#ffe2bf'); lights.hemi.groundColor.set('#5a3a24'); lights.hemi.intensity = 1.25;
+  lights.sun.color.set('#ffd9aa'); lights.sun.intensity = 1.5;
+  SUN_DIR.set(0.25, 0.92, 0.3).normalize();
+  W.scene.environmentIntensity = 0.4;
+  W.scene.fog.density = 0;
+  renderer.toneMappingExposure = 1.0;
+}
+function enterBar() {
+  fadeThen(() => {
+    place = 'bar';
+    setOutdoors(false);
+    walker.spawn(BAR_DOOR_IN.x, 0, BAR_DOOR_IN.z, BAR_DOOR_IN.heading);
+    townCam(true);
+    document.body.classList.add('inbar');
+    $('hudPark').textContent = 'Kráin';
+    barLights();
+    party.sendEvent({ k: 'town', bar: 1 });
+  });
+}
+function exitBar() {
+  fadeThen(() => {
+    place = 'street';
+    setOutdoors(true);
+    document.body.classList.remove('inbar');
+    const s = town.spots.find(q => q.kind === 'bar');
+    walker.spawn(s.x, height(s.x, s.z - 0.4), s.z - 0.4, Math.PI);
+    townCam(true);
+    $('hudPark').textContent = 'Þorpið';
+  });
+}
+const _tc = new THREE.Vector3();
+function townCam(snap = false, dt = 0.016) {
+  const inBar = place === 'bar';
+  if (snap) townYaw = walker.heading;
+  else townYaw += wrapPi(walker.heading - townYaw) * (1 - Math.exp(-(walker.speed < -0.1 ? 0.6 : 3.2) * dt));
+  const dist = inBar ? 2.6 : 4.3, hgt = inBar ? 1.7 : 2.05;
+  const head = _tc.set(walker.pos.x, walker.pos.y + 1.5, walker.pos.z);
+  _cv.set(walker.pos.x - Math.sin(townYaw) * dist, walker.pos.y + hgt, walker.pos.z - Math.cos(townYaw) * dist);
+  if (inBar) {
+    const b = bar.bounds;
+    _cv.x = clamp(_cv.x, b.x0 - 0.15, b.x1 + 0.15); _cv.z = clamp(_cv.z, b.z0 - 0.15, b.z1 + 0.15); _cv.y = Math.min(_cv.y, ROOM.h - 0.35);
+  } else {
+    // don't end up inside a house: slide the camera in towards the walker
+    for (let k = 0; k < 8 && town.obstacles.some(o => o.r === undefined && _cv.x > o.x0 && _cv.x < o.x1 && _cv.z > o.z0 && _cv.z < o.z1); k++) _cv.lerp(head, 0.22);
+    const g = height(_cv.x, _cv.z) + 0.6; if (_cv.y < g) _cv.y = g;
+  }
+  if (snap) W.camera.position.copy(_cv); else W.camera.position.lerp(_cv, 1 - Math.exp(-8 * dt));
+  _ct.set(walker.pos.x + Math.sin(townYaw) * 1.2, walker.pos.y + (inBar ? 1.2 : 1.35), walker.pos.z + Math.cos(townYaw) * 1.2);
+  W.camera.lookAt(_ct);
+  W.camera.fov = damp(W.camera.fov, inBar ? 66 : 58, 3, dt || 0.016);
+  W.camera.updateProjectionMatrix();
+}
+function useSpot(s) {
+  sound.click();
+  if (s.kind === 'bar') enterBar();
+  else if (s.kind === 'exit') exitBar();
+  else if (s.kind === 'shop') { townReturn = { x: s.x, z: s.z + 0.6, heading: 0 }; const back = townReturn; showMenu('shop'); townReturn = back; $('townBack').hidden = false; }
+  else if (s.kind === 'kiosk') showParks();
+  else if (s.kind === 'stool') { walker.sitting = s.stool; walker.pos.set(s.stool.x, 0, s.stool.z); walker.heading = s.stool.heading; }
+  else if (s.kind === 'pool') openPoolMenu(s);
+}
+function standUp() {
+  const st = walker.sitting; walker.sitting = null;
+  walker.pos.x -= Math.sin(st.heading) * 0.7; walker.pos.z -= Math.cos(st.heading) * 0.7;
+}
+function townTick(dt) {
+  if (pool.open_) { me.pose(walker.pose()); me.update(dt); return; }
+  const inp = input.read();
+  if (input.hit('Escape') || input.hit('KeyP')) { togglePause(); return; }
+  if (input.hit('KeyM') && place === 'street') toggleBigMap();
+  const run = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight') || input.touch.grab || Math.hypot(input.touch.x, input.touch.y) > 0.93;
+  if (walker.sitting && (Math.abs(inp.x) > 0.3 || Math.abs(inp.y) > 0.3 || inp.jump)) standUp();
+  const env = place === 'bar' ? { ground: () => 0, bounds: bar.bounds, obstacles: bar.obstacles } : { ground: height, bounds: TOWN_BOUNDS, obstacles: town.obstacles, grid: trees };
+  walker.update(dt, inp, env, run);
+  me.pose(walker.pose());
+  me.update(dt);
+  me.root.position.copy(walker.pos);
+  me.root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, walker.heading);
+  // something to use nearby?
+  const spots = place === 'bar' ? bar.spots : town.spots;
+  let near = null, nd = 1e9;
+  if (!walker.sitting) for (const s of spots) { const d = Math.hypot(s.x - walker.pos.x, s.z - walker.pos.z); if (d < s.r && d < nd) { nd = d; near = s; } }
+  const pr = $('prompt');
+  if (near) { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> ${esc(near.label)}`; pr.onclick = () => useSpot(near); }
+  else if (walker.sitting) { pr.hidden = false; pr.innerHTML = 'Move to stand up'; pr.onclick = () => standUp(); }
+  else pr.hidden = true;
+  if (input.hit('KeyE') && near) useSpot(near);
+  input.hit('Space'); input.hit('KeyK'); input.hit('KeyR'); input.hit('KeyF');
+  townCam(false, dt);
+  lights.follow(walker.pos);
+  // the minimap and the party follow the walker
+  rider.pos.copy(walker.pos); rider.vel.set(0, 0, 0); rider.heading = walker.heading;
+  sendState(dt);
+  if (place === 'street') { mapT += dt; if (mapT > 1 / 8) { mapT = 0; drawMinimap(); } }
+  else {
+    const t = performance.now() / 1000;
+    bar.update(t);
+    npc.pose({ mode: 'walk', stride: 0, gait: 0, head: Math.sin(t * 0.37) * 0.55, armL: null, armR: null, legTuck: 0, flail: 0 });
+    npc.update(dt);
+  }
+}
+// pool
+let poolPeer = null, poolInv = null;
+function poolSend(to, m) { party.sendEvent({ k: 'pool', to, ...m }, 1); }
+function poolSfx(kind, p) {
+  if (kind === 'cue') sound.blip(240 + p * 120, 0.05, 'triangle', 0.12);
+  else if (kind === 'click') sound.blip(1500, 0.03, 'sine', 0.08);
+  else if (kind === 'pocket') sound.blip(150, 0.14, 'sine', 0.14);
+  else if (kind === 'win') sound.coins();
+  else if (kind === 'lose') sound.blip(200, 0.3, 'triangle', 0.08);
+}
+function openPoolMenu(s) {
+  const friends = party.active ? [...remotes.entries()].filter(([, r]) => r.place === 'bar' && r.sk.root.visible).map(([id, r]) => ({ id, name: r.name })) : [];
+  modal(`<div class="mk">Pool</div>
+    <p style="color:var(--dim);margin:6px 0 14px">Eight-ball. Pot all of your group (solids or stripes), then the black. Win 80 flakes against Bjössi the barman, 150 against a friend.</p>
+    <button class="cta sm" id="poolCpu"><span>Play Bjössi</span><span class="arr">↗</span></button>
+    ${friends.map(f => `<button class="btn" data-ch="${esc(f.id)}">Challenge ${esc(f.name)}</button>`).join('')}
+    ${party.active && !friends.length ? '<p class="caps" style="margin-top:10px">Friends in your party who come into Kráin can play you too.</p>' : ''}
+    ${!party.active ? '<p class="caps" style="margin-top:10px">Make a party to play your friends.</p>' : ''}
+    <button class="btn" id="poolNo">Not now</button>`);
+  $('poolCpu').onclick = () => { closeModal(); startPool({ mode: 'cpu', mine: 0, names: [account.name || 'You', 'Bjössi'] }, s); };
+  $('poolNo').onclick = () => closeModal();
+  for (const b of document.querySelectorAll('[data-ch]')) b.onclick = () => {
+    const id = b.dataset.ch, p = party.player(id);
+    closeModal();
+    poolInv = { id, spot: s };
+    poolSend(id, { op: 'invite' });
+    toast(`You challenged ${p ? p.name : 'your friend'}. Waiting for an answer…`, 4000);
+  };
+}
+function onPoolMsg(from, e) {
+  const p = party.player(from), name = p ? p.name : 'Your friend';
+  if (e.op === 'invite') {
+    if (state !== 'town' || pool.open_ || paused) { poolSend(from, { op: 'busy' }); return; }
+    modal(`<div class="mk">Pool?</div><p style="margin:8px 0 14px">${esc(name)} challenges you to a game of pool at Kráin.</p>
+      <button class="cta sm" id="poolAcc"><span>Play</span><span class="arr">↗</span></button><button class="btn" id="poolDec">No thanks</button>`);
+    $('poolAcc').onclick = () => {
+      closeModal();
+      poolSend(from, { op: 'accept' });
+      const go = () => startPool({ mode: 'friend', mine: 1, peer: from, names: [name, account.name || 'You'] }, bar.spots.find(q => q.kind === 'pool'));
+      if (place !== 'bar') { enterBar(); setTimeout(go, 450); } else go();
+    };
+    $('poolDec').onclick = () => { closeModal(); poolSend(from, { op: 'decline' }); };
+  } else if (e.op === 'accept') {
+    if (poolInv && poolInv.id === from) { const s = poolInv.spot; poolInv = null; startPool({ mode: 'friend', mine: 0, peer: from, names: [account.name || 'You', name] }, s); }
+  } else if (e.op === 'decline' || e.op === 'busy') {
+    if (poolInv && poolInv.id === from) { poolInv = null; toast(e.op === 'busy' ? `${name} is busy right now` : `${name} said no this time`); }
+  } else if (poolPeer === from) pool.remote(e);
+}
+function startPool(o, spot) {
+  poolPeer = o.peer || null;
+  // stand at the table so friends in the bar see you playing
+  if (spot && place === 'bar') { walker.sitting = null; walker.pos.set(spot.x - 1.75, 0, spot.z); walker.heading = Math.PI / 2; me.root.position.copy(walker.pos); me.root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, walker.heading); }
+  input.enabled = false;
+  $('hud').hidden = true;
+  document.body.classList.add('inpool');
+  pool.open({
+    mode: o.mode, mine: o.mine, names: o.names, sfx: poolSfx,
+    send: m => { if (poolPeer) poolSend(poolPeer, m); },
+    onEnd: r => {
+      poolPeer = null;
+      input.enabled = true; input.clearHits();
+      $('hud').hidden = state !== 'town' && state !== 'ride';
+      document.body.classList.remove('inpool');
+      if (!r.quit && !r.left && r.winner === r.mine) { const n = r.mode === 'cpu' ? 80 : 150; career.addCoins(n); toast(`You won at pool: +${n} flakes`); sound.coins(); }
+    },
+  });
+}
 
 // ------------------------------------------------------------------ trail map
 // One detailed map of the whole mountain is baked at load. The corner minimap shows a zoomed window of it that
@@ -1315,14 +1592,14 @@ function drawNames(g, toPx, px) {
   const label = (t, x, z, col) => { const [a, b] = toPx(x, z); g.strokeStyle = 'rgba(15,18,26,0.85)'; g.strokeText(t, a, b); g.fillStyle = col || '#fff'; g.fillText(t, a, b); };
   for (const p of PARKS) label(p.name, centerX(p, p.z0), p.z0 - 14);
   label('Toppurinn', SUMMIT.x - 60, SUMMIT.z - 30);
-  label('Þorpið', 0, 2030);
+  label('Þorpið', 120, 2112);
 }
 function drawRiders(g, toPx, scale) {
   const dot = (x, z, col, r) => { const [px, py] = toPx(x, z); g.fillStyle = col; g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); g.stroke(); };
   for (const r of remotes.values()) if (r.sk.root.visible) dot(r.sk.root.position.x, r.sk.root.position.z, r.color, 6 * scale);
   // you: an arrow pointing where you're heading
   const [px, py] = toPx(rider.pos.x, rider.pos.z);
-  const v = rider.vel, yaw = Math.hypot(v.x, v.z) > 1.5 ? Math.atan2(v.x, v.z) : rider.heading;
+  const v = rider.vel, yaw = state === 'town' ? walker.heading : Math.hypot(v.x, v.z) > 1.5 ? Math.atan2(v.x, v.z) : rider.heading;
   g.save(); g.translate(px, py); g.rotate(-yaw);
   const k = 9 * scale;
   g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2.2;
@@ -1333,7 +1610,8 @@ function drawMinimap() {
   const c = $('minimap'), g = c.getContext('2d');
   const Wc = c.width, Hc = c.height, span = 420; // metres across the minimap
   const sc = Wc / (span / MAPPX);
-  const cx = (rider.pos.x - MAP.x0) / MAPPX, cz = (rider.pos.z - MAP.z0) / MAPPX + 40 / MAPPX; // look a bit ahead (downhill)
+  const ahead = state === 'town' ? 0 : 40;
+  const cx = (rider.pos.x - MAP.x0) / MAPPX, cz = (rider.pos.z - MAP.z0) / MAPPX + ahead / MAPPX; // look a bit ahead (downhill)
   g.fillStyle = '#c9d3e2'; g.fillRect(0, 0, Wc, Hc);
   g.save(); g.translate(Wc / 2, Hc / 2); g.scale(sc, sc); g.translate(-cx, -cz);
   g.drawImage(minimapImg, 0, 0);
@@ -1384,7 +1662,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1405,7 +1683,8 @@ function loop(now) {
   }
   for (const l of lifts) l.update(dt);
   spray.update(dt);
-  if (atmos && (state === 'parks' || state === 'ride')) {
+  const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
+  if (atmos && outside) {
     atmos.update(W.camera.position, { mapView: state === 'parks' });
     const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
     tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
@@ -1413,14 +1692,25 @@ function loop(now) {
     wxT -= dt; if (wxT < 0) { wxT = 1; const el = $('hudWx'); if (el) el.textContent = atmos.label(); }
   }
   cullT -= dt;
-  if (cullT < 0 && terrain && (state === 'parks' || state === 'ride')) {
+  if (cullT < 0 && terrain && outside) {
     cullT = 0.2;
     terrain.lod(W.camera.position);
-    if (state === 'ride') cullProps(W.camera.position); else for (const P of PROPS) P.o.visible = true;
+    if (forest) forest.update(W.camera);
+    if (state === 'ride' || state === 'town') cullProps(W.camera.position); else for (const P of PROPS) P.o.visible = true;
   }
+  if (town && atmos) town.update(atmos.night);
   if (state === 'parks') {
     aerialCamera(dt);
     renderer.render(W.scene, W.camera);
+    return;
+  }
+  if (state === 'town') {
+    if (!paused) townTick(dt);
+    else if (input.hit('Escape')) togglePause();
+    updateRemotes(dt);
+    if (place === 'street') wsnow.update(dt, W.camera.position);
+    else barLights();
+    if (!pool.open_) renderer.render(W.scene, W.camera);
     return;
   }
   if (state === 'ride') {

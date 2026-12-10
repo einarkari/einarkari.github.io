@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=8';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=8';
+import { PARKS } from './parks.js?v=9';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=9';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -266,7 +266,7 @@ export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array([224, 224, 224, 255]), 1, 1); t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=8'), one('rock', 'tex/rock.jpg?v=8')]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=9'), one('rock', 'tex/rock.jpg?v=9')]);
 })();
 
 export function makeSnowMaterial(opts = {}) {

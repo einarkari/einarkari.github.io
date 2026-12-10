@@ -429,5 +429,5 @@ export class Party {
   sendState(a) { if (this.active) this._pub('s', { t: 's', a }, 0); }
 
   /** a trick, a bail, a chat line: shown to everyone */
-  sendEvent(e) { if (this.active) this._pub('e', { t: 'e', e }, 0); }
+  sendEvent(e, qos = 0) { if (this.active) this._pub('e', { t: 'e', e }, qos); }
 }
