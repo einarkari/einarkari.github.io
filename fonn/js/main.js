@@ -1,21 +1,21 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=10';
-import { Atmos } from './atmos.js?v=10';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=10';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, treeMaterial, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=10';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK } from './skier.js?v=10';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=10';
-import { PoolGame } from './pool.js?v=10';
-import { Rider } from './rider.js?v=10';
-import { Tracks, Spray, Snowfall } from './fx.js?v=10';
-import { Input } from './input.js?v=10';
-import { Sound } from './audio.js?v=10';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=10';
-import { Account, cleanName } from './account.js?v=10';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=10';
-import { Thumbs } from './thumbs.js?v=10';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=10';
+import { PARKS, SUMMIT } from './parks.js?v=11';
+import { Atmos } from './atmos.js?v=11';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=11';
+import { treesReady, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=11';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=11';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=11';
+import { PoolGame } from './pool.js?v=11';
+import { Rider } from './rider.js?v=11';
+import { Tracks, Spray, Snowfall } from './fx.js?v=11';
+import { Input } from './input.js?v=11';
+import { Sound } from './audio.js?v=11';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=11';
+import { Account, cleanName } from './account.js?v=11';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=11';
+import { Thumbs } from './thumbs.js?v=11';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=11';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -137,9 +137,8 @@ function buildLodge() {
     sc.add(tube);
   }
   // pines
-  const pg = pineGeometry();
-  const pm = treeMaterial();
-  const n = 140, inst = new THREE.InstancedMesh(pg, pm, n);
+  const nt = nearTree(0);
+  const n = 140, inst = new THREE.InstancedMesh(nt.geo, nt.mat, n);
   inst.castShadow = true;
   const r = rng(5), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
   let k = 0;
@@ -326,7 +325,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await texturesReady;
+  await Promise.all([texturesReady, kitReady, treesReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -542,6 +541,7 @@ function openHowTo() {
 function openCredits() {
   modal(`<div class="mk">Credits</div>
     <p>Fönn is made by Einar Kári for einarkari.com. Built with three.js.</p>
+    <p>The rider's clothes and gear and the snowy spruce trees are modelled in Blender. Snow, rock, fabric, bark, wood and corrugated iron textures are generated with Higgsfield.</p>
     <p>Fonts: Permanent Marker (Apache 2.0) and DM Sans (Open Font License). Every sound and the lodge music are made live in your browser.</p>
     <p>Parties travel through free public message relays (EMQX and HiveMQ).</p>
     <button class="btn" onclick="document.getElementById('modal').hidden=true">Close</button>`);
@@ -1721,6 +1721,7 @@ function loop(now) {
     updateRemotes(dt);
     wsnow.update(dt, W.camera.position);
     const t2 = performance.now();
+    if (window.__cam) { const [a, d, h] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + 0.9, q.z); } // screenshot tests
     renderer.render(W.scene, W.camera);
     const t3 = performance.now();
     PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;
