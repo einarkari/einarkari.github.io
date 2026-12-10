@@ -1710,6 +1710,7 @@ function loop(now) {
     updateRemotes(dt);
     if (place === 'street') wsnow.update(dt, W.camera.position);
     else barLights();
+    if (window.__camFace !== undefined) { const h = me.parts.head.getWorldPosition(new THREE.Vector3()), a = me.root.rotation.y + window.__camFace; W.camera.position.set(h.x + Math.sin(a) * 0.42, h.y + 0.02, h.z + Math.cos(a) * 0.42); W.camera.lookAt(h); } // screenshot tests
     if (!pool.open_) renderer.render(W.scene, W.camera);
     return;
   }
@@ -1721,7 +1722,8 @@ function loop(now) {
     updateRemotes(dt);
     wsnow.update(dt, W.camera.position);
     const t2 = performance.now();
-    if (window.__cam) { const [a, d, h] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + 0.9, q.z); } // screenshot tests
+    if (window.__cam) { const [a, d, h, ly = 0.9] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + ly, q.z); } // screenshot tests
+    if (window.__camAbs) { const c = window.__camAbs; W.camera.position.set(c[0], c[1], c[2]); W.camera.lookAt(c[3], c[4], c[5]); }
     renderer.render(W.scene, W.camera);
     const t3 = performance.now();
     PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;

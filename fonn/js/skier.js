@@ -39,6 +39,9 @@ export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=11').then
     const gs = meshes.map(m => {
       const g = floatGeometry(m.geometry);
       g.applyMatrix4(m.matrixWorld);
+      // glTF counts UVs from the top of the image; the rider's textures (ski skins, fabric) count from the bottom
+      const uv = g.attributes.uv;
+      if (uv) for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
       if (!g.attributes.color) whiteColor(g);
       return g;
     });

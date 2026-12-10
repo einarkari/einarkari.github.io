@@ -10,7 +10,8 @@ import bpy
 reset()
 OUT = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else '/home/user/blend/out/rider.glb'
 PI = math.pi
-gs = lambda a, s: math.exp(-(a * a) / (s * s))
+def gs(a, b, c=None, d=None):
+    return math.exp(-(a * a) / (b * b)) if c is None else math.exp(-(a * a) / (c * c) - (b * b) / (d * d))
 
 def crom(pts, t):
     """Catmull-Rom through pts (list of (r, y)) at t in [0,1]"""
@@ -257,7 +258,7 @@ objs.append(boot())
 # ------------------------------------------------------------------ helmet: shell with thickness, vents, rim
 def helmet():
     def edge(th):
-        f = smooth(0.95, 0.55, abs(angd(th, 0)))           # front: up at the brow for the goggles
+        f = smooth(1.3, 0.9, abs(angd(th, 0)))           # front: up at the brow for the goggles
         back = gs(angd(th, PI), 0.9)
         return lerp(0.63 * PI + 0.05 * back, 1.292, f)
     def fn(u, v):
@@ -442,8 +443,87 @@ def basket():
     return join([ring, hub] + sp, 'basket')
 objs.append(basket())
 
+
+# ------------------------------------------------------------------ head: a sculpted face with a real nose (bridge, tip, wings, nostrils)
+def smax(a, b, k):
+    h = max(0.0, min(1.0, 0.5 + 0.5 * (b - a) / k))
+    return lerp(a, b, h) + k * h * (1 - h)
+def smin(a, b, k):
+    return -smax(-a, -b, k)
+def nose_z(x, y):
+    """the front of the nose as a height field: None where there is no nose"""
+    if y > 0.036 or y < -0.04: return None
+    t = (0.036 - y) / 0.066                       # 0 at the bridge top, 1 under the tip
+    zc = 0.0905 + 0.026 * smooth(0.0, 0.85, t) ** 1.1 - 0.02 * smooth(0.86, 1.0, t)   # profile: slopes out to the tip, tucks under
+    w = 0.0065 + 0.007 * smooth(0.3, 0.9, t) + 0.003 * gs(t - 0.88, 0.07)               # narrow bridge, wider tip
+    u = x / w
+    if abs(u) > 1.6: return None
+    z = zc - 0.006 * u * u - 0.002 * gs(u, 0.35) * 0 
+    return z
+def head_fn(u, v):
+    th, ph = u * 2 * PI, v * PI
+    dx, dy, dz = math.sin(ph) * math.sin(th), math.cos(ph), math.sin(ph) * math.cos(th)
+    x, y, z = dx * 0.1 * 0.92, dy * 0.1 * 1.08, dz * 0.1
+    front = max(0.0, dz) ** 1.5
+    low = max(0.0, -dy)
+    # skull and jaw: narrower, squarer lower face, flatter sides, chin forward
+    x *= 1 - 0.13 * low
+    z *= 1 - 0.1 * low * (1 - front)
+    ax = abs(x)
+    z += 0.012 * gs(x, y + 0.085, 0.024, 0.016) * front                                     # chin
+    z += 0.007 * gs(ax - 0.044, y + 0.012, 0.02, 0.016) * front                              # cheekbones
+    z += 0.006 * gs(ax - 0.03, y - 0.045, 0.024, 0.008) * front                              # brow ridge
+    z -= 0.007 * gs(ax - 0.03, y - 0.018, 0.015, 0.011) * front                              # eye sockets
+    z -= 0.003 * gs(x, y - 0.03, 0.006, 0.01) * front                                         # dip between the brows
+    z += 0.0085 * gs(ax - 0.0292, y - 0.0285, 0.0125, 0.0042) * front                          # upper eyelids over the eyeballs
+    z += 0.0045 * gs(ax - 0.0292, y - 0.0085, 0.0115, 0.0028) * front                          # lower lids
+    # lips: upper lip with a philtrum, fuller lower lip, mouth line, corners tucked in
+    z += 0.006 * gs(x, y + 0.052, 0.019, 0.0045) * front * (1 - 0.35 * gs(x, y + 0.046, 0.003, 0.004))
+    z += 0.0065 * gs(x, y + 0.063, 0.017, 0.005) * front
+    z -= 0.0035 * gs(x, y + 0.0575, 0.02, 0.0012) * front
+    z -= 0.004 * gs(ax - 0.024, y + 0.058, 0.004, 0.006) * front
+    z -= 0.004 * gs(x, y + 0.073, 0.018, 0.004) * front                                      # under the lower lip
+    z += 0.0025 * gs(x, y + 0.042, 0.004, 0.005) * front                                     # philtrum ridges (soft)
+    # nose: blended onto the face with a smooth max so it grows out of it
+    if dz > 0.3:
+        nzv = nose_z(x, y)
+        if nzv is not None:
+            z = smax(z, nzv, 0.006)
+        # nostril wings and the nostrils
+        for sx in (-1, 1):
+            z = smax(z, 0.0965 + 0.008 * gs(x - sx * 0.0125, y + 0.027, 0.006, 0.0055) - 0.03 * (1 - gs(x - sx * 0.0125, y + 0.027, 0.006, 0.0055)), 0.004)
+        z -= 0.0035 * (gs(x - 0.0068, y + 0.0335, 0.0028, 0.0018) + gs(x + 0.0068, y + 0.0335, 0.0028, 0.0018))
+    # ears
+    ear = gs(ax - 0.09, y + 0.005, 0.012, 0.026) * (1 - front)
+    x += math.copysign(0.013 * ear, x)
+    return (x, y, z)
+hd = surface('head', 80, 60, head_fn, cap0=False, cap1=False)
+hd.data.materials.append(material('skin', (0.8, 0.6, 0.5, 1), 0.55))
+objs.append(hd)
+def skin_col(x, y, z):
+    front = max(0.0, z / 0.1) ** 1.5
+    ax = abs(x)
+    cheek = gs(ax - 0.045, y + 0.02, 0.024, 0.02) * front + 0.7 * gs(x, y + 0.02, 0.012, 0.014) * front * (1 if z > 0.1 else 0)
+    lip = (gs(x, y + 0.052, 0.018, 0.0045) + gs(x, y + 0.063, 0.016, 0.005)) * front
+    nostril = (gs(x - 0.0068, y + 0.0335, 0.003, 0.002) + gs(x + 0.0068, y + 0.0335, 0.003, 0.002)) * front
+    brow = gs(ax - 0.031 + (y - 0.046) * 0.25, y - 0.047, 0.016, 0.0032) * front
+    stubble = smooth(-0.048, -0.075, y) * front * (1 - min(1, lip * 1.5))
+    lid = gs(ax - 0.03, y - 0.026, 0.016, 0.005) * front
+    r = 1 - 0.03 * cheek - 0.2 * lip - 0.6 * nostril - 0.72 * brow - 0.1 * stubble - 0.1 * lid
+    g = 1 - 0.17 * cheek - 0.42 * lip - 0.65 * nostril - 0.76 * brow - 0.1 * stubble - 0.14 * lid
+    b = 1 - 0.15 * cheek - 0.36 * lip - 0.65 * nostril - 0.78 * brow - 0.08 * stubble - 0.13 * lid
+    return (max(0, r), max(0, g), max(0, b))
+
 # ------------------------------------------------------------------ bake AO and export
 bake_ao([o for o in objs if o.name not in ('gogLens',)], samples=32, dist=0.12)
+# the face: painted skin (flushed cheeks, lips, brows, nostrils) times the baked occlusion
+me = hd.data; ca = me.color_attributes['Col']
+for poly in me.polygons:
+    for li in poly.loop_indices:
+        co = me.vertices[me.loops[li].vertex_index].co
+        c = skin_col(co.x, co.z, -co.y)
+        ao = ca.data[li].color
+        ca.data[li].color = (c[0] * (0.35 + 0.65 * ao[0]), c[1] * (0.35 + 0.65 * ao[1]), c[2] * (0.35 + 0.65 * ao[2]), 1)
 import os; os.makedirs(os.path.dirname(OUT), exist_ok=True)
 for o in objs:
     print(o.name, len(o.data.polygons))

@@ -183,10 +183,10 @@ def tree(name, fir):
             ang = rot + b / n * 2 * PI + R.uniform(-0.15, 0.15)
             L = rOut * R.uniform(0.85, 1.12)
             W = L * 0.62
-            droop = (0.34 if fir else 0.24) * L
-            rise = (0.0 if fir else 0.12) * L
+            droop = (0.5 if fir else 0.38) * L
+            rise = (0.04 if fir else 0.16) * L
             var = 0 if (R.random() < 0.6 - 0.3 * tt) else 1  # heavier snow on the lower, flatter branches
-            v0, v1 = (1 - 448 / 1024, 1.0) if var == 0 else (1 - 896 / 1024, 1 - 448 / 1024)
+            v0, v1 = (1 - 440 / 1024, 1 - 8 / 1024) if var == 0 else (1 - 884 / 1024, 1 - 456 / 1024)
             # long axis: out from the trunk, curving down at the tip; the card folds up along its middle (a shallow V)
             dx, dz = math.sin(ang), math.cos(ang)
             sx, sz = math.cos(ang), -math.sin(ang)
@@ -207,6 +207,12 @@ def tree(name, fir):
                 # left half and right half of the card
                 quad(E(ra, ya, wa, 1), E(rb, yb2, wb, 1), C(rb, yb2), C(ra, ya), (fa, v1), (fb, v1), (fb, vm), (fa, vm))
                 quad(C(ra, ya), C(rb, yb2), E(rb, yb2, wb, -1), E(ra, ya, wa, -1), (fa, vm), (fb, vm), (fb, v0), (fa, v0))
+                # a second, narrower card rolled steeply about the branch: side twigs hanging down give the branch depth
+                roll = 1.05 * (1 if b % 2 else -1)
+                cr, srl = math.cos(roll), math.sin(roll)
+                K = lambda r, y, w, sgn: (dx * r + sx * w * 0.5 * sgn * cr, y - w * 0.5 * sgn * srl - 0.04, dz * r + sz * w * 0.5 * sgn * cr)
+                wa2, wb2 = wa * 0.7, wb * 0.7
+                quad(K(ra, ya, wa2, 1), K(rb, yb2, wb2, 1), K(rb, yb2, wb2, -1), K(ra, ya, wa2, -1), (fa, v1), (fb, v1), (fb, v0), (fa, v0))
     # leader at the top: two crossed upright cards
     for a in (0, PI / 2):
         dx, dz = math.cos(a) * 0.3, math.sin(a) * 0.3

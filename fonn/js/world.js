@@ -222,13 +222,16 @@ export const treesReady = Promise.all([
   new GLTFLoader().loadAsync('models/trees.glb?v=11'),
   new THREE.TextureLoader().loadAsync('tex/branches.png?v=11'),
 ]).then(([gl, tex]) => {
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
   const byName = {};
   gl.scene.traverse(o => { if (o.isMesh) { const g = floatGeometry(o.geometry); g.applyMatrix4(o.matrixWorld); byName[o.name] = g; } });
   NEAR.geos = [byName.spruce, byName.fir].map(g => g && foliageNormals(g));
   if (!NEAR.geos[0] || !NEAR.geos[1]) { NEAR.geos = null; return; }
   NEAR.mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92, envMapIntensity: 0.5 });
+  // both sides of a branch card are lit as the side facing out of the crown (no dark, flipped undersides)
+  NEAR.mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;', 'float faceDirection = 1.0;')); };
+  NEAR.mat.customProgramCacheKey = () => 'fonn-branches';
 }).catch(e => { console.warn('trees', e); NEAR.geos = null; });
 /** the best tree available: the Blender model, or the procedural one if it did not load */
 export function nearTree(v = 0) {
