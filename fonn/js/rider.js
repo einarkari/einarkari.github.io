@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt } from './terrain.js?v=9';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=9';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt } from './terrain.js?v=10';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=10';
 
 const G = 9.81;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -111,15 +111,16 @@ export class Rider {
     const sp = this.speed;
     this.topSpeed = Math.max(this.topSpeed, sp);
     // ski tracks
-    if (this.o.tracks && (this.state === 'ground' || this.state === 'air')) {
-      const on = this.state === 'ground';
-      _a.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
-      for (let i = 0; i < 2; i++) {
-        const off = this.board ? 0.065 : 0.13; // a board cuts one wide track
-        _b.copy(this.pos).addScaledVector(_a, i ? -off : off);
-        if (on) _b.y = height(_b.x, _b.z);
-        this.o.tracks.add(i, _b, _a, on, clamp(Math.abs(this.edge) + this.skid, 0, 1));
-      }
+    if (this.o.tracks) {
+      if (this.state === 'ground') {
+        _a.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
+        for (let i = 0; i < 2; i++) {
+          const off = this.board ? 0.065 : 0.13; // a board cuts one wide track
+          _b.copy(this.pos).addScaledVector(_a, i ? -off : off);
+          _b.y = height(_b.x, _b.z);
+          this.o.tracks.add(i, _b, _a, true, clamp(Math.abs(this.edge) + this.skid, 0, 1));
+        }
+      } else this.o.tracks.cut(); // in the air, on a rail, crashing or on the lift: the lines stop here
     }
     // spray
     if (this.o.spray && this.state === 'ground' && sp > 4) {

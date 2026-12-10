@@ -1,21 +1,21 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=9';
-import { Atmos } from './atmos.js?v=9';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=9';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, treeMaterial, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=9';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK } from './skier.js?v=9';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=9';
-import { PoolGame } from './pool.js?v=9';
-import { Rider } from './rider.js?v=9';
-import { Tracks, Spray, Snowfall } from './fx.js?v=9';
-import { Input } from './input.js?v=9';
-import { Sound } from './audio.js?v=9';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=9';
-import { Account, cleanName } from './account.js?v=9';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=9';
-import { Thumbs } from './thumbs.js?v=9';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=9';
+import { PARKS, SUMMIT } from './parks.js?v=10';
+import { Atmos } from './atmos.js?v=10';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=10';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, treeMaterial, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=10';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK } from './skier.js?v=10';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=10';
+import { PoolGame } from './pool.js?v=10';
+import { Rider } from './rider.js?v=10';
+import { Tracks, Spray, Snowfall } from './fx.js?v=10';
+import { Input } from './input.js?v=10';
+import { Sound } from './audio.js?v=10';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=10';
+import { Account, cleanName } from './account.js?v=10';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=10';
+import { Thumbs } from './thumbs.js?v=10';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=10';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -284,7 +284,7 @@ async function buildMountain() {
   bar = buildBar(sc);
   lifts = PARKS.map(p => new DragLift(p, sc));
   collectProps(sc.children.filter(o => !before.has(o)));
-  tracks = new Tracks(sc);
+  tracks = new Tracks(sc, { surface: snowY, fade: Math.min(terrain.lodR, 220) });
   spray = new Spray(sc);
   wsnow = new Snowfall(sc, quality === 'low' ? 900 : isTouch ? 1300 : 2400, 50);
   const ov = params.has('time') || params.has('wx') || params.has('aurora') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined, aurora: params.has('aurora') ? +params.get('aurora') : undefined } : null;
@@ -1662,7 +1662,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; } };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);

@@ -1,10 +1,14 @@
 // Ski tracks in the snow, snow spray and falling snow.
 import * as THREE from 'three';
 
-/** two ribbons of ski tracks that follow a rider */
+/** two ribbons of ski tracks that follow a rider.
+ * opts.surface(x, z): height of the snow as drawn, so each edge of the ribbon lies on the ground mesh;
+ * opts.fade: metres from the camera where the tracks have faded out (the ground farther away is drawn coarser). */
 export class Tracks {
-  constructor(scene, max = 7000) {
+  constructor(scene, { max = 7000, surface = null, fade = 0 } = {}) {
     this.max = max;
+    this.surface = surface;
+    this.uniforms = { fadeR: { value: fade || 1e6 } };
     this.lines = [0, 1].map(() => {
       const pos = new Float32Array(max * 2 * 3), col = new Float32Array(max * 2 * 4);
       const idx = [];
@@ -13,35 +17,60 @@ export class Tracks {
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
       g.setAttribute('color', new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage));
       g.setIndex(idx);
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+      const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+      const U = this.uniforms;
+      mat.onBeforeCompile = sh => {
+        sh.uniforms.fadeR = U.fadeR;
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vTrD;')
+          .replace('#include <project_vertex>', '#include <project_vertex>\nvTrD = length((modelMatrix * vec4(transformed, 1.0)).xz - cameraPosition.xz);');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTrD;\nuniform float fadeR;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= 1.0 - smoothstep(fadeR * 0.75, fadeR, vTrD);');
+      };
+      mat.customProgramCacheKey = () => 'fonn-tracks';
+      const m = new THREE.Mesh(g, mat);
       m.frustumCulled = false;
       m.renderOrder = 1;
       scene.add(m);
-      return { g, m, pos, col, n: 0, head: 0, last: null };
+      return { g, m, pos, col, head: 0, last: new THREE.Vector3(), has: false, used: false };
     });
   }
-  /** start a new line without erasing the old ones (respawns, lifts, crashes) */
-  cut() { for (const l of this.lines) l.last = null; }
+  /** start a new line without erasing the old ones (respawns, lifts, crashes, jumps, rails) */
+  cut() { for (const l of this.lines) l.has = false; }
   /** dim at night (the tracks are unlit) */
   setLight(k) { for (const l of this.lines) l.m.material.color.setScalar(k); }
-  reset() { for (const l of this.lines) { l.n = 0; l.head = 0; l.last = null; l.col.fill(0); l.g.attributes.color.needsUpdate = true; } }
+  reset() { for (const l of this.lines) { l.head = 0; l.has = false; l.used = false; l.col.fill(0); l.g.attributes.color.needsUpdate = true; } }
+  /** write one cross-section of the ribbon into the next slot */
+  _put(l, x0, y0, z0, x1, y1, z1, a) {
+    const k = l.head, o = k * 6;
+    l.pos[o] = x0; l.pos[o + 1] = y0; l.pos[o + 2] = z0;
+    l.pos[o + 3] = x1; l.pos[o + 4] = y1; l.pos[o + 5] = z1;
+    for (let j = 0; j < 2; j++) { const c = (k * 2 + j) * 4; l.col[c] = 0.42; l.col[c + 1] = 0.5; l.col[c + 2] = 0.64; l.col[c + 3] = a; }
+    // The quad after the newest point must draw nothing. Its far end is the next free slot, which still holds an old
+    // point (or the world origin before the buffer first fills), so fold that slot onto this point and make it clear;
+    // the slot after it is cleared too, so the oldest piece of line can't reach forward to here either.
+    const nk = (k + 1) % this.max, n2 = (k + 2) % this.max;
+    l.pos.copyWithin(nk * 6, o, o + 6);
+    for (let j = 0; j < 2; j++) { l.col[(nk * 2 + j) * 4 + 3] = 0; l.col[(n2 * 2 + j) * 4 + 3] = 0; }
+    l.head = nk;
+  }
   /** add a point for ski i; side = unit vector across the ski; on = touching the snow; depth 0..1 */
   add(i, p, side, on, depth = 0.5) {
     const l = this.lines[i];
-    if (l.last && l.last.distanceToSquared(p) < 0.35 * 0.35 && on) return;
-    const k = l.head;
-    const w = 0.07;
-    l.pos[k * 6] = p.x + side.x * w; l.pos[k * 6 + 1] = p.y + 0.05; l.pos[k * 6 + 2] = p.z + side.z * w;
-    l.pos[k * 6 + 3] = p.x - side.x * w; l.pos[k * 6 + 4] = p.y + 0.05; l.pos[k * 6 + 5] = p.z - side.z * w;
-    const a = on ? 0.6 + depth * 0.35 : 0;
-    // the segment from the previous point is hidden after a break (jumps, teleports)
-    for (let j = 0; j < 2; j++) { const o = (k * 2 + j) * 4; l.col[o] = 0.42; l.col[o + 1] = 0.5; l.col[o + 2] = 0.64; l.col[o + 3] = a; }
-    if (!l.last || !on) for (let j = 0; j < 2; j++) l.col[(k * 2 + j) * 4 + 3] = 0;
-    // the ring buffer wraps: never draw the quad that joins the newest point to the oldest
-    const nk = (k + 1) % this.max;
-    for (let j = 0; j < 2; j++) l.col[(nk * 2 + j) * 4 + 3] = 0;
-    l.head = nk;
-    l.last = on ? p.clone() : null;
+    // off the snow (jumps, rails, crashes): the line just stops, and the next touch starts a new one
+    if (!on) { l.has = false; return; }
+    if (l.has && l.last.distanceToSquared(p) < 0.35 * 0.35) return;
+    const w = 0.07, lift = 0.035;
+    const x0 = p.x + side.x * w, z0 = p.z + side.z * w, x1 = p.x - side.x * w, z1 = p.z - side.z * w;
+    const S = this.surface;
+    const y0 = (S ? S(x0, z0) : p.y) + lift, y1 = (S ? S(x1, z1) : p.y) + lift;
+    if (!l.has && l.used) {
+      // a break: a clear copy of the last point, then a clear copy of this one, so nothing joins the old line to the new
+      const q = ((l.head - 1 + this.max) % this.max) * 6;
+      this._put(l, l.pos[q], l.pos[q + 1], l.pos[q + 2], l.pos[q + 3], l.pos[q + 4], l.pos[q + 5], 0);
+      this._put(l, x0, y0, z0, x1, y1, z1, 0);
+    }
+    this._put(l, x0, y0, z0, x1, y1, z1, 0.6 + depth * 0.35);
+    l.last.copy(p); l.has = true; l.used = true;
     l.g.attributes.position.needsUpdate = true;
     l.g.attributes.color.needsUpdate = true;
   }

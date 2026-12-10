@@ -1,6 +1,6 @@
 // Gear catalogue, the daily shop, daily challenges and the player's saved progress.
-import { DEFAULT_LOOK } from './skier.js?v=9';
-import { rng } from './util.js?v=9';
+import { DEFAULT_LOOK } from './skier.js?v=10';
+import { rng } from './util.js?v=10';
 
 export const SLOTS = [
   { id: 'skis', name: 'Skis & boards' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },
@@ -31,16 +31,16 @@ export const ITEMS = [
   S('storm', 'Stormur 112', '#2a3140', '#121418', '#9fb3c8', 'stripe', 'STORMUR', { speed: 0.85, pop: 0.6, spin: 0.45, grip: 0.75 }, 5400, 'Charger. Fast and planted on steep lines.'),
   S('gold', 'Gullfoss LTD', '#c9a227', '#141414', '#fff3c4', 'peaks', 'GULLFOSS', { speed: 0.8, pop: 0.85, spin: 0.8, grip: 0.8 }, 12000, 'Limited run. The best ski on the mountain.'),
 
-  J('charcoal', 'Kol Shell', '#2f2d2b', '#191817', 'shell', 0),
-  J('teal', 'Glacier Puffer', '#2b8c8a', '#16191f', 'puffy', 0),
-  J('ember', 'Ember Puffer', '#d8452f', '#1b1d22', 'puffy', 900),
-  J('snowdrift', 'Snowdrift Puffer', '#eef1f4', '#9aa7b4', 'puffy', 1100),
+  J('charcoal', 'Kol Parka', '#2f2d2b', '#c4511f', 'band', 0),
+  J('teal', 'Glacier Parka', '#1f7f7d', '#16191f', 'band', 0),
+  J('ember', 'Ember Parka', '#d8452f', '#1b1d22', 'band', 900),
+  J('snowdrift', 'Snowdrift Parka', '#eef1f4', '#7d8a99', 'band', 1100),
   J('moss', 'Moss Anorak', '#5f6b3a', '#2b2f20', 'shell', 900),
-  J('midnight', 'Midnight Puffer', '#1c2233', '#3f6fd8', 'puffy', 1200),
+  J('midnight', 'Midnight Parka', '#1c2233', '#3f6fd8', 'band', 1200),
   J('lupine', 'Lupine Shell', '#7b5bd6', '#2a1f4d', 'shell', 1300),
   J('sand', 'Black Sand Shell', '#2a2a2c', '#c9a227', 'shell', 1000),
   J('rose', 'Rósa Puffer', '#ef9bb5', '#fff1f5', 'puffy', 1200),
-  J('sun', 'Midnight Sun Puffer', '#f5b72c', '#232323', 'puffy', 1400),
+  J('sun', 'Midnight Sun Parka', '#f5b72c', '#232323', 'band', 1400),
   J('ice', 'Ice Cave Shell', '#9fd8f2', '#2c5d7a', 'shell', 1100),
   J('olive', 'Hekla Puffer', '#7d8a5c', '#efe6d0', 'puffy', 1000),
   J('signal', 'Signal Shell', '#ff5a36', '#ffffff', 'plain', 1500),

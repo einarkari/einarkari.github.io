@@ -5,10 +5,10 @@
 // town costs a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=9';
-import { height, centerX } from './terrain.js?v=9';
-import { chaletGeometry, woodTexture, pineGeometry, treeMaterial, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=9';
-import { rng, clamp, lerp } from './util.js?v=9';
+import { PARKS } from './parks.js?v=10';
+import { height, centerX } from './terrain.js?v=10';
+import { chaletGeometry, woodTexture, pineGeometry, treeMaterial, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=10';
+import { rng, clamp, lerp } from './util.js?v=10';
 
 export const STREET = { x0: 150, x1: 505, z: 2078, half: 7 };
 export const BOUNDS = { x0: 132, x1: 528, z0: 2034, z1: 2132 };

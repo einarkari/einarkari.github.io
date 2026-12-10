@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp, smooth } from './util.js?v=9';
+import { clamp, lerp, damp, smooth } from './util.js?v=10';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
@@ -14,7 +14,7 @@ export const SKIER_OPTS = { lite: false };
 
 export const DEFAULT_LOOK = {
   skin: '#c98d68',
-  jacket: { color: '#2f2d2b', color2: '#191817', style: 'shell' },
+  jacket: { color: '#2f2d2b', color2: '#c4511f', style: 'band' },
   pants: { color: '#c4511f', style: 'baggy' },
   helmet: { color: '#1c1e22', style: 'helmet' },
   goggles: { frame: '#16181c', lens: 'blue' },
@@ -121,17 +121,68 @@ function lathe(points, seg = 18) {
 }
 
 /** a limb along +y from 0 to len, with puffy baffles */
-function puffyLimb(len, r0, r1, baffles = 0, puff = 0, seg = 18) {
+function puffyLimb(len, r0, r1, baffles = 0, puff = 0, seg = 18, pinch = 0.18) {
   const pts = [[0.0005, -r0 * 0.6]];
   const n = Math.max(10, baffles * 6);
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const end = Math.sin(Math.min(1, Math.min(t, 1 - t) * 6 + 0.25) * Math.PI / 2);
     const b = baffles ? 1 + puff * (0.5 - 0.5 * Math.cos(Math.PI * 2 * t * baffles)) : 1;
-    pts.push([lerp(r0, r1, t) * b * (0.82 + 0.18 * end), t * len]);
+    pts.push([lerp(r0, r1, t) * b * (1 - pinch + pinch * end), t * len]);
   }
   pts.push([0.0005, len + r1 * 0.6]);
   return lathe(pts, seg);
+}
+
+/** a wide, straight pant leg that runs past both joints (no pinch at the knee), with soft folds */
+function bagLimb(len, r0, r1, over = 0.05, folds = 0, seg = 20) {
+  const pts = [[0.0005, -over - r0 * 0.35], [r0 * 0.86, -over]];
+  const n = 16;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, f = folds ? 1 + 0.03 * Math.sin(t * Math.PI * folds * 2 + 0.8) : 1;
+    pts.push([lerp(r0, r1, t) * f, -over * 0.45 + t * (len + over * 0.9)]);
+  }
+  pts.push([r1 * 0.86, len + over], [0.0005, len + over + r1 * 0.35]);
+  return lathe(pts, seg);
+}
+
+/** tag a geometry for the jacket shader: 1 body, 2 collar, 3 upper sleeve, 0 plain */
+function part(g, k) { g.setAttribute('jpart', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k), 1)); return g; }
+
+/** jacket details drawn in the shader, so they cost no extra meshes: a chest band that carries on round the back and
+ * the sleeves, a dark hem, the front zip up to the top of the collar, hand-pocket seams and a small chest patch */
+function jacketDetails(mat, U) {
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float jpart;\nvarying float vJP;\nvarying vec3 vJO;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvJP = jpart; vJO = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBand;\nuniform vec3 uC2;\nuniform vec3 uZip;\nvarying float vJP;\nvarying vec3 vJO;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      if (uBand > 0.5 && vJP > 0.5) {
+        float y = vJO.y, ay = max(fwidth(y), 1e-4), ax = max(fwidth(vJO.x), 1e-4);
+        float band = 0.0, line = 0.0, chip = 0.0;
+        if (vJP < 1.5) {
+          band = smoothstep(0.33 - ay, 0.33 + ay, y) * (1.0 - smoothstep(0.455 - ay, 0.455 + ay, y)) + 1.0 - smoothstep(-0.098 - ay, -0.098 + ay, y);
+          if (vJO.z > 0.0) {
+            line = 1.0 - smoothstep(0.0035 - ax, 0.0035 + ax, abs(vJO.x));
+            vec2 q = vec2(abs(vJO.x), y), a = vec2(0.13, 0.165), ba = vec2(0.022, -0.13);
+            float h = clamp(dot(q - a, ba) / dot(ba, ba), 0.0, 1.0);
+            line = max(line, 1.0 - smoothstep(0.0022 - ax, 0.0022 + ax, length(q - a - ba * h)));
+            chip = step(0.085, vJO.x) * step(vJO.x, 0.113) * step(0.379, y) * step(y, 0.405);
+          }
+        } else if (vJP < 2.5) {
+          if (vJO.z > 0.0) line = 1.0 - smoothstep(0.0035 - ax, 0.0035 + ax, abs(vJO.x));
+        } else {
+          band = smoothstep(0.122 - ay, 0.122 + ay, y) * (1.0 - smoothstep(0.245 - ay, 0.245 + ay, y));
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, uC2, clamp(band, 0.0, 1.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uZip, clamp(line, 0.0, 1.0) * 0.85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.87, 0.88), chip);
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'fonn-jacket';
 }
 
 function canvasTex(w, h, draw) {
@@ -269,25 +320,37 @@ function geos() {
         pts.push([base * puff, y]);
       }
       pts.push([0.17, 0.57], [0.12, 0.62], [0.07, 0.64], [0.0005, 0.645]);
-      const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return g;
+      const g = lathe(pts, 28); g.scale(1.12, 1, 0.8); return part(g, 1);
     })(),
+    // the big jacket: oversized and boxy, long enough to cover the seat, with a tall collar (style 'band')
+    bandTorso: (() => {
+      const pts = [[0.0005, -0.135], [0.165, -0.142], [0.207, -0.13], [0.218, -0.104], [0.217, -0.06], [0.212, 0.02], [0.21, 0.1], [0.216, 0.19], [0.226, 0.28], [0.234, 0.37], [0.236, 0.44], [0.232, 0.5], [0.222, 0.548], [0.2, 0.588], [0.16, 0.622], [0.11, 0.642], [0.0005, 0.65]];
+      const g = lathe(pts, 36); g.scale(1.16, 1, 0.8); return part(g, 1);
+    })(),
+    collarTall: (() => { const g = lathe([[0.112, -0.03], [0.122, 0.02], [0.121, 0.08], [0.116, 0.14], [0.113, 0.178], [0.105, 0.193], [0.095, 0.188], [0.09, 0.0]], 30); g.scale(1.08, 1, 1.04); return part(g, 2); })(),
+    upperArmBand: part(puffyLimb(0.29, 0.08, 0.072, 2, 0.05, 20, 0.08), 3),
+    foreArmBand: part(puffyLimb(0.26, 0.073, 0.068, 2, 0.05, 20, 0.08), 0),
+    shoulderBand: (() => { const g = new THREE.SphereGeometry(0.084, 20, 14); g.scale(1, 0.78, 0.95); g.translate(0, -0.012, 0); return part(g, 0); })(),
+    thighBag: bagLimb(0.46, 0.114, 0.106, 0.05, 2),
+    shinBag: bagLimb(0.43, 0.098, 0.114, 0.045, 3),
+    pantCuffBag: lathe([[0.1, 0.17], [0.108, 0.11], [0.116, 0.04], [0.124, -0.03], [0.121, -0.044], [0.098, -0.03]], 22),
     shell: (() => {
       const pts = [[0.0005, -0.03], [0.15, -0.045], [0.192, -0.1], [0.19, -0.05], [0.178, 0.06], [0.172, 0.14], [0.18, 0.25], [0.196, 0.37], [0.197, 0.46], [0.176, 0.545], [0.13, 0.605], [0.08, 0.635], [0.0005, 0.645]];
-      const g = lathe(pts, 32); g.scale(1.1, 1, 0.8); return g;
+      const g = lathe(pts, 32); g.scale(1.1, 1, 0.8); return part(g, 1);
     })(),
     band: (() => { const g = new THREE.CylinderGeometry(0.204, 0.202, 0.12, 28, 1, true); g.scale(1.12, 1, 0.8); return g; })(),
-    collar: lathe([[0.09, 0], [0.098, 0.03], [0.096, 0.1], [0.088, 0.15], [0.07, 0.152], [0.07, 0.01]], 22),
+    collar: part(lathe([[0.09, 0], [0.098, 0.03], [0.096, 0.1], [0.088, 0.15], [0.07, 0.152], [0.07, 0.01]], 22), 0),
     zip: new THREE.BoxGeometry(0.008, 0.62, 0.006),
     pelvis: (() => { const g = new THREE.SphereGeometry(0.15, 20, 14); g.scale(1.22, 0.85, 0.95); return g; })(),
-    upperArm: puffyLimb(0.29, 0.066, 0.058, 3, 0.12),
-    foreArm: puffyLimb(0.26, 0.058, 0.055, 3, 0.1),
-    upperArmShell: puffyLimb(0.29, 0.058, 0.05),
-    foreArmShell: puffyLimb(0.26, 0.05, 0.05),
+    upperArm: part(puffyLimb(0.29, 0.066, 0.058, 3, 0.12), 0),
+    foreArm: part(puffyLimb(0.26, 0.058, 0.055, 3, 0.1), 0),
+    upperArmShell: part(puffyLimb(0.29, 0.058, 0.05), 0),
+    foreArmShell: part(puffyLimb(0.26, 0.05, 0.05), 0),
     thigh: puffyLimb(0.46, 0.092, 0.08, 0, 0),
     shin: puffyLimb(0.43, 0.078, 0.092, 0, 0),
     thighSlim: puffyLimb(0.46, 0.08, 0.066),
     shinSlim: puffyLimb(0.43, 0.064, 0.074),
-    glove: (() => { const g = new THREE.SphereGeometry(0.05, 14, 10); g.scale(0.9, 1.35, 0.95); g.translate(0, 0.035, 0); return g; })(),
+    glove: (() => { const g = new THREE.SphereGeometry(0.056, 14, 10); g.scale(0.92, 1.3, 0.98); g.translate(0, 0.036, 0); return g; })(),
     cuff: puffyLimb(0.06, 0.05, 0.052),
     boot: (() => { const g = new THREE.BoxGeometry(0.115, 0.17, 0.31, 2, 2, 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), z = p.getZ(i); if (y > 0) p.setZ(i, z * 0.75 - 0.02); } g.computeVertexNormals(); g.translate(0, 0.085, 0.02); return g; })(),
     head: faceGeometry(),
@@ -295,8 +358,8 @@ function geos() {
     beanie: faceOpening((() => { const g = new THREE.SphereGeometry(0.118, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55); g.scale(1, 1.15, 1.06); g.translate(0, 0.02, 0); return g; })(), 0.125),
     eyes: eyesGeometry(),
     pom: new THREE.SphereGeometry(0.035, 10, 8),
-    gogFrame: (() => { const g = new THREE.CylinderGeometry(0.123, 0.123, 0.075, 30, 1, true, -1.15, 2.3); g.scale(1, 1, 1.1); return g; })(),
-    gogLens: (() => { const g = new THREE.CylinderGeometry(0.128, 0.128, 0.062, 30, 1, true, -1.05, 2.1); g.scale(1, 1, 1.12); return g; })(),
+    gogFrame: (() => { const g = new THREE.CylinderGeometry(0.125, 0.125, 0.084, 32, 1, true, -1.22, 2.44); g.scale(1, 1, 1.1); return g; })(),
+    gogLens: (() => { const g = new THREE.CylinderGeometry(0.13, 0.13, 0.07, 32, 1, true, -1.12, 2.24); g.scale(1, 1, 1.12); return g; })(),
     strap: (() => { const g = new THREE.CylinderGeometry(0.131, 0.131, 0.034, 30, 1, true); g.scale(1, 1, 1.1); return g; })(),
     ski: skiGeometry(),
     board: skiGeometry(1.52, 0.245, 0.29, 0.05),
@@ -304,12 +367,12 @@ function geos() {
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
-    shoulder: (() => { const g = new THREE.SphereGeometry(0.06, 18, 12); g.scale(1, 0.75, 0.95); return g; })(),
+    shoulder: (() => { const g = new THREE.SphereGeometry(0.06, 18, 12); g.scale(1, 0.75, 0.95); return part(g, 0); })(),
     pantCuff: lathe([[0.075, 0.12], [0.088, 0.06], [0.1, 0.0], [0.094, -0.01], [0.07, 0.02]], 20),
     thumb: (() => { const g = new THREE.CapsuleGeometry(0.016, 0.04, 4, 8); g.rotateZ(0.6); g.translate(0.035, 0.03, 0.02); return g; })(),
     vent: new THREE.BoxGeometry(0.012, 0.006, 0.09),
     patch: new THREE.PlaneGeometry(0.06, 0.035),
-    hood: (() => { const g = new THREE.SphereGeometry(0.13, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); g.scale(1.05, 0.62, 0.78); g.rotateX(-0.5); return g; })(),
+    hood: (() => { const g = new THREE.SphereGeometry(0.13, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); g.scale(1.05, 0.62, 0.78); g.rotateX(-0.5); return part(g, 0); })(),
     gaiter: (() => { const g = lathe([[0.094, -0.078], [0.1, -0.05], [0.1, -0.01], [0.094, 0.035], [0.083, 0.07], [0.078, 0.076]], 26); g.scale(1, 1, 1.1); return g; })(),
     bootStrap: new THREE.BoxGeometry(0.128, 0.03, 0.22),
     bootSole: (() => { const g = new THREE.BoxGeometry(0.12, 0.028, 0.33); g.translate(0, 0.014, 0.02); return g; })(),
@@ -372,6 +435,9 @@ export class Skier {
       zip: this._mat('zip', { roughness: 0.4, metalness: 0.5, color: '#16181c' }),
     };
     if (M.skiTop.isMeshPhysicalMaterial) { M.skiTop.clearcoat = 1; M.skiTop.clearcoatRoughness = 0.15; }
+    this.jU = { uBand: { value: 0 }, uC2: { value: new THREE.Color() }, uZip: { value: new THREE.Color('#141518') } };
+    jacketDetails(M.jacket, this.jU);
+    this.wide = 0;
     const add = (name, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; m.receiveShadow = false; this.body.add(m); this.parts[name] = m; return m; };
     const F = fabrics();
     if (F) {
@@ -387,6 +453,7 @@ export class Skier {
     if (!lite) {
       const pz = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.006, 0.006), M.zip); pz.position.set(-0.085, 0.36, 0.16); pz.rotation.z = -0.25; torso.add(pz);
       const patch = new THREE.Mesh(g.patch, M.jacket2); patch.position.set(0.09, 0.38, 0.158); torso.add(patch);
+      this.parts.extras = [pz, patch];
     }
     const hood = new THREE.Mesh(g.hood, M.jacket); hood.position.set(0, 0.585, -0.115); hood.castShadow = this.shadows;
     torso.add(hood); this.parts.hood = hood;
@@ -455,16 +522,27 @@ export class Skier {
     M.skiTop.map = skiTexture(L.skis);
     M.skiTop.needsUpdate = true;
     M.skiBase.color.set(L.skis.base);
-    const puffy = L.jacket.style !== 'shell';
-    this.parts.torso.geometry = puffy ? g.torso : g.shell;
-    this.parts.band.visible = L.jacket.style === 'puffy'; // shells have no hem band
+    const big = L.jacket.style === 'band', puffy = L.jacket.style !== 'shell';
+    const P = this.parts;
+    P.torso.geometry = big ? g.bandTorso : puffy ? g.torso : g.shell;
+    P.band.visible = L.jacket.style === 'puffy'; // shells have no hem band
+    // the big jacket: tall collar instead of hood and gaiter; band, zip and seams come from the shader
+    P.collar.geometry = big ? g.collarTall : g.collar;
+    P.zip.visible = !big; P.hood.visible = !big; P.gaiter.visible = !big;
+    if (P.extras) for (const m of P.extras) m.visible = !big;
+    this.jU.uBand.value = big ? 1 : 0;
+    this.jU.uC2.value.set(L.jacket.color2);
+    this.wide = big ? 0.03 : 0;
+    const slim = L.pants.style === 'slim';
     for (const s of ['L', 'R']) {
-      this.parts['ua' + s].geometry = puffy ? g.upperArm : g.upperArmShell;
-      this.parts['fa' + s].geometry = puffy ? g.foreArm : g.foreArmShell;
-      const slim = L.pants.style === 'slim';
-      this.parts['th' + s].geometry = slim ? g.thighSlim : g.thigh;
-      this.parts['sh' + s].geometry = slim ? g.shinSlim : g.shin;
+      P['ua' + s].geometry = big ? g.upperArmBand : puffy ? g.upperArm : g.upperArmShell;
+      P['fa' + s].geometry = big ? g.foreArmBand : puffy ? g.foreArm : g.foreArmShell;
+      P['shoulder' + s].geometry = big ? g.shoulderBand : g.shoulder;
+      P['th' + s].geometry = slim ? g.thighSlim : g.thighBag;
+      P['sh' + s].geometry = slim ? g.shinSlim : g.shinBag;
+      P['pcuff' + s].geometry = slim ? g.pantCuff : g.pantCuffBag;
     }
+    P.pelvis.scale.set(slim ? 1 : 1.12, 1, slim ? 1 : 1.08);
     this.isBoard = L.skis.kind === 'board';
     this.parts.board.visible = this.isBoard;
     for (const s of ['L', 'R']) this.parts['ski' + s].visible = !this.isBoard;
@@ -561,7 +639,7 @@ export class Skier {
     for (const n of ['torso', 'band', 'zip', 'collar']) { P[n].position.copy(hipC); P[n].quaternion.setFromRotationMatrix(m4); }
     P.band.position.addScaledVector(up, 0.24);
     P.zip.position.addScaledVector(up, 0.27).addScaledVector(fwd, 0.162);
-    P.collar.position.addScaledVector(up, 0.54);
+    P.collar.position.addScaledVector(up, this.wide ? 0.548 : 0.54);
     P.pelvis.position.copy(hipC).addScaledVector(up, -0.04);
     P.pelvis.quaternion.setFromRotationMatrix(m4);
     const chest = hipC.clone().addScaledVector(up, 0.5 + breath);
@@ -615,17 +693,17 @@ export class Skier {
     }
     // arms
     for (const [s, sx] of [['L', 1], ['R', -1]]) {
-      const sh = chest.clone().addScaledVector(right, -sx * 0.205).addScaledVector(up, 0.06);
+      const sh = chest.clone().addScaledVector(right, -sx * (0.205 + this.wide * 0.75)).addScaledVector(up, 0.06);
       P['shoulder' + s].position.copy(sh).addScaledVector(up, -0.01);
       P['shoulder' + s].quaternion.setFromRotationMatrix(m4);
       let hand;
       const custom = s === 'L' ? p.armL : p.armR;
       if (custom) hand = custom.clone();
-      else if (lobby) hand = s === 'R' ? new THREE.Vector3(-0.33, 1.05, 0.12) : new THREE.Vector3(0.3, 0.88, 0.12);
+      else if (lobby) hand = s === 'R' ? new THREE.Vector3(-0.33 - this.wide, 1.05, 0.12) : new THREE.Vector3(0.3 + this.wide * 1.2, 0.88, 0.12);
       else if (walk) {
         // arms swing against the legs, a little bent, hands loosely by the hips
         const sw = Math.sin(p.gait + (sx > 0 ? Math.PI : 0));
-        hand = hipC.clone().addScaledVector(right, -sx * (0.225 + st * 0.02)).add(v3.set(0, -0.03 + Math.abs(sw) * 0.05 * st, 0.07 + sw * 0.26 * st));
+        hand = hipC.clone().addScaledVector(right, -sx * (0.225 + this.wide * 1.6 + st * 0.02)).add(v3.set(0, -0.03 + Math.abs(sw) * 0.05 * st, 0.07 + sw * 0.26 * st));
       } else if (sit) hand = hipC.clone().add(v3.set(sx * 0.2, 0.33, 0.42));
       else if (lift) hand = s === 'L' ? new THREE.Vector3(0.05, 1.35 - c * 0.2, 0.28) : new THREE.Vector3(-0.3, 0.72, 0.18);
       else if (bd) {
@@ -633,7 +711,7 @@ export class Skier {
         hand = hipC.clone().add(v3.set(-0.12 - p.flail * 0.2, 0.32 + p.flail * 0.6 + c * 0.1, sx * (0.42 + p.flail * 0.2)));
       } else {
         const sw = p.poleSwing * (s === 'L' ? 1 : -1);
-        hand = hipC.clone().addScaledVector(right, -sx * (0.3 + p.flail * 0.4)).addScaledVector(up, 0.12 + p.flail * 0.6).addScaledVector(fwd, 0.32 + sw * 0.12);
+        hand = hipC.clone().addScaledVector(right, -sx * (0.3 + this.wide + p.flail * 0.4)).addScaledVector(up, 0.12 + p.flail * 0.6).addScaledVector(fwd, 0.32 + sw * 0.12);
         hand.y += p.flail * 0.2;
       }
       const elbowPole = foot2 ? new THREE.Vector3(sx * 0.35, -0.3, -1).applyAxisAngle(Y, tw) : bd ? new THREE.Vector3(0.3, -0.7, sx * 0.6) : new THREE.Vector3(sx * 0.8, -0.6, -0.5).applyAxisAngle(Y, tw);

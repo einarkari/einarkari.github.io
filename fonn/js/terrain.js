@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=9';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=9';
+import { PARKS } from './parks.js?v=10';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=10';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -266,7 +266,7 @@ export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array([224, 224, 224, 255]), 1, 1); t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=9'), one('rock', 'tex/rock.jpg?v=9')]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=10'), one('rock', 'tex/rock.jpg?v=10')]);
 })();
 
 export function makeSnowMaterial(opts = {}) {
@@ -412,6 +412,25 @@ function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
 const groomAt = (x, z) => { const pa = parkAt(x, z); return pa ? pa.w : 0; };
 const meshHeight = (x, z) => height(x, z, false);
 
+// The ground mesh near the camera, as built: which 64 m cells are fine and at what step, and the coarse step elsewhere.
+let MESH = null;
+/** height of the snow as it is drawn near the camera (the mesh is flat between its grid points, so it sits a little
+ * below the exact surface over knuckles and crests). Kickers are their own fine meshes, so they use the exact shape.
+ * Anything laid on the snow, like ski tracks, should use this so it never hovers over the drawn ground. */
+export function snowY(x, z) {
+  const exact = height(x, z, true), ground = meshHeight(x, z);
+  if (!MESH) return exact;
+  const st = MESH.fine.get(Math.floor((x - AREA.x0) / 64) + ',' + Math.floor((z - AREA.z0) / 64));
+  const step = st ? (MESH.low ? st * 2 : st) : MESH.coarse;
+  const fx = (x - AREA.x0) / step, fz = (z - AREA.z0) / step;
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+  const X = AREA.x0 + i * step, Z = AREA.z0 + j * step;
+  // same split as gridGeometry: triangles (a, c, b) and (b, c, d)
+  const ha = meshHeight(X, Z), hb = meshHeight(X + step, Z), hc = meshHeight(X, Z + step);
+  const tri = u + v <= 1 ? ha + u * (hb - ha) + v * (hc - ha) : (() => { const hd = meshHeight(X + step, Z + step); return hd + (1 - u) * (hc - hd) + (1 - v) * (hb - hd); })();
+  return tri + Math.max(0, exact - ground);
+}
+
 /** 64 m cells that need fine detail, with the step they need */
 function fineCells() {
   const cells = new Map();
@@ -442,6 +461,7 @@ export async function buildTerrain(scene, quality, onProgress = () => {}) {
   const CH = 256, BLOCK = 768;
   const coarse = quality === 'low' ? 8 : 4;
   const LODR = { low: 170, medium: 280, high: 420, ultra: 650 }[quality] || 420; // metres of full detail around the camera
+  MESH = { fine, low: quality === 'low', coarse };
   const blockOf = (x, z) => Math.floor((x - AREA.x0) / BLOCK) + ',' + Math.floor((z - AREA.z0) / BLOCK);
   const jobs = [];
   for (let x = AREA.x0; x < AREA.x1; x += CH) for (let z = AREA.z0; z < AREA.z1; z += CH) jobs.push({ k: 'c', x, z });
@@ -484,7 +504,7 @@ export async function buildTerrain(scene, quality, onProgress = () => {}) {
       for (const c of B.cells) { c.hi.visible = near && c.d < LODR; c.lo.visible = near && c.d >= LODR; }
     }
   };
-  return { group, mat, lod };
+  return { group, mat, lod, lodR: LODR };
 }
 
 /** the far mountains all around, at low detail */
