@@ -1,9 +1,9 @@
 // Gear catalogue, the daily shop, daily challenges and the player's saved progress.
-import { DEFAULT_LOOK } from './skier.js?v=7';
-import { rng } from './util.js?v=7';
+import { DEFAULT_LOOK } from './skier.js?v=8';
+import { rng } from './util.js?v=8';
 
 export const SLOTS = [
-  { id: 'skis', name: 'Skis' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },
+  { id: 'skis', name: 'Skis & boards' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },
   { id: 'helmet', name: 'Helmet' }, { id: 'goggles', name: 'Goggles' }, { id: 'gloves', name: 'Gloves' }, { id: 'poles', name: 'Poles' },
 ];
 
@@ -15,7 +15,13 @@ const Gl = (id, name, color, price) => ({ id: 'gl-' + id, slot: 'gloves', name, 
 const Po = (id, name, color, price) => ({ id: 'po-' + id, slot: 'poles', name, price, look: { color } });
 const S = (id, name, top, base, accent, pattern, label, stats, price, blurb) => ({ id: 's-' + id, slot: 'skis', name, price, look: { top, base, accent, pattern, label }, stats, blurb });
 
+// snowboards sit in the same slot as skis: equipping one turns the rider into a snowboarder
+const B = (id, name, top, base, accent, pattern, label, stats, price, blurb) => ({ id: 'b-' + id, slot: 'skis', board: true, name, price, look: { top, base, accent, pattern, label, kind: 'board' }, stats, blurb });
+
 export const ITEMS = [
+  B('fonn', 'Fönn Park Board', '#1d2330', '#e8402e', '#ff6a3d', 'stripe', 'FÖNN', { speed: 0.45, pop: 0.5, spin: 0.55, grip: 0.5 }, 0, 'A soft twin board for learning the park. Free for every rider.'),
+  B('ash', 'Aska 154', '#d9d4cb', '#1b1d22', '#2b2f38', 'peaks', 'ASKA', { speed: 0.6, pop: 0.65, spin: 0.6, grip: 0.6 }, 2400, 'Medium flex twin that pops off anything.'),
+  B('lava', 'Hraun Board Pro', '#141414', '#e8562a', '#ff7a3d', 'chevron', 'HRAUN', { speed: 0.75, pop: 0.75, spin: 0.6, grip: 0.7 }, 5200, 'Stiff and fast for the big tables.'),
   S('park100', 'Fönn Park 100', '#e8402e', '#16181c', '#ffffff', 'stripe', 'FÖNN', { speed: 0.45, pop: 0.5, spin: 0.5, grip: 0.5 }, 0, 'The all-rounder every rider starts on.'),
   S('jib88', 'Krummi Jib 88', '#111318', '#111318', '#d9dde3', 'flakes', 'KRUMMI', { speed: 0.35, pop: 0.6, spin: 0.75, grip: 0.4 }, 1800, 'Soft and short. Spins fast, presses easy.'),
   S('glacier', 'Jökull Twin', '#dfe9f2', '#1b4d7a', '#2f7dd1', 'peaks', 'JÖKULL', { speed: 0.6, pop: 0.6, spin: 0.55, grip: 0.6 }, 2600, 'A stiffer twin for bigger tables.'),
@@ -98,7 +104,7 @@ for (const L of LOOKS) L.price = Math.round(L.items.reduce((s, id) => s + ITEM[i
 
 export const SKIN_TONES = ['#f1c7a8', '#e2a985', '#c98d68', '#a86f4c', '#7d4f35', '#5a3825'];
 
-const STARTER = ['s-park100', 'j-charcoal', 'p-rust', 'j-teal', 'p-navy', 'h-basalt', 'g-blue', 'g-silver', 'gl-black', 'po-alu'];
+const STARTER = ['s-park100', 'b-fonn', 'j-charcoal', 'p-rust', 'j-teal', 'p-navy', 'h-basalt', 'g-blue', 'g-silver', 'gl-black', 'po-alu'];
 const KEY = 'fonn.save.v1';
 
 export function dayKey(d = new Date()) { return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -141,7 +147,7 @@ export class Career {
     return {
       v: 1, name: '', coins: 1500, owned: STARTER.slice(),
       equip: { skis: 's-park100', jacket: 'j-charcoal', pants: 'p-rust', helmet: 'h-basalt', goggles: 'g-blue', gloves: 'gl-black', poles: 'po-alu' },
-      mig: 2,
+      mig: 3,
       skin: 2,
       stats: { points: 0, tricks: 0, bestTrick: null, bestTrickPts: 0, airTime: 0, railDist: 0, distance: 0, topSpeed: 0, runs: 0, bails: 0 },
       best: {}, day: '', ch: {}, chDone: {},
@@ -160,6 +166,7 @@ export class Career {
           if (e.jacket === 'j-teal' && e.pants === 'p-navy') { e.jacket = 'j-charcoal'; e.pants = 'p-rust'; if (e.goggles === 'g-silver') e.goggles = 'g-blue'; }
           d.mig = 2;
         }
+        if ((d.mig || 0) < 3) { d.owned = [...new Set([...(d.owned || []), 'b-fonn'])]; d.mig = 3; } // snowboards (Dec 2026)
         return { ...f, ...d, stats: { ...f.stats, ...d.stats }, settings: { ...f.settings, ...d.settings }, equip: { ...f.equip, ...d.equip } };
       }
     } catch (e) { /* fresh */ }

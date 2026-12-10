@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp } from './util.js?v=7';
+import { clamp, lerp, damp } from './util.js?v=8';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -262,6 +262,8 @@ function geos() {
     gogLens: (() => { const g = new THREE.CylinderGeometry(0.128, 0.128, 0.062, 30, 1, true, -1.05, 2.1); g.scale(1, 1, 1.12); return g; })(),
     strap: (() => { const g = new THREE.CylinderGeometry(0.131, 0.131, 0.034, 30, 1, true); g.scale(1, 1, 1.1); return g; })(),
     ski: skiGeometry(),
+    board: skiGeometry(1.52, 0.245, 0.29, 0.05),
+    bindingB: (() => { const g = new THREE.BoxGeometry(0.2, 0.05, 0.13); g.translate(0, 0.045, 0); return g; })(),
     binding: (() => { const g = new THREE.BoxGeometry(0.075, 0.035, 0.36); g.translate(0, 0.035, 0); return g; })(),
     pole: (() => { const g = new THREE.CylinderGeometry(0.0085, 0.006, 1.12, 8); g.translate(0, -0.56, 0); return g; })(),
     grip: (() => { const g = new THREE.CylinderGeometry(0.017, 0.015, 0.14, 10); g.translate(0, -0.04, 0); return g; })(),
@@ -376,6 +378,9 @@ export class Skier {
       for (const [geo, mat] of lite ? [[g.pole, M.pole], [g.grip, M.grip]] : [[g.pole, M.pole], [g.grip, M.grip], [g.basket, M.grip]]) { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; pole.add(m); }
       this.body.add(pole); this.parts['pole' + s] = pole;
     }
+    // snowboard: one board under both feet, with two bindings
+    const board = add('board', g.board, [M.skiTop, M.skiBase]);
+    for (const bz of [0.26, -0.26]) { const b = new THREE.Mesh(g.bindingB, M.grip); b.position.z = bz; b.rotation.y = bz > 0 ? 0.25 : -0.1; b.castShadow = this.shadows; board.add(b); }
     const head = new THREE.Group();
     this.body.add(head); this.parts.head = head;
     const hm = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; head.add(m); return m; };
@@ -421,6 +426,9 @@ export class Skier {
       this.parts['th' + s].geometry = slim ? g.thighSlim : g.thigh;
       this.parts['sh' + s].geometry = slim ? g.shinSlim : g.shin;
     }
+    this.isBoard = L.skis.kind === 'board';
+    this.parts.board.visible = this.isBoard;
+    for (const s of ['L', 'R']) this.parts['ski' + s].visible = !this.isBoard;
     const beanie = L.helmet.style === 'beanie';
     this.parts.helmet.visible = !beanie;
     this.parts.beanie.visible = beanie;
@@ -474,17 +482,20 @@ export class Skier {
     const p = this.p, P = this.parts;
     const lobby = p.mode === 'lobby', lift = p.mode === 'lift';
     const c = p.crouch;
+    const bd = this.isBoard && !lobby;
     // feet (ankle points) and hips
     const footY = 0.1 + p.legTuck * 0.5;
     const footZ = p.legTuck * 0.08;
     const hipY = lerp(0.98, 0.6, c) - p.legTuck * 0.06;
     const hipZ = -0.1 * c - 0.04 + p.lean * 0.25 + p.legTuck * -0.05;
-    const hip = v4.set(p.side * 0.12, hipY, hipZ);
+    const hip = bd ? v4.set(-0.03 - c * 0.08 - p.side * 0.08, hipY + 0.02, -0.02 + p.lean * 0.12) : v4.set(p.side * 0.12, hipY, hipZ);
     const hipC = hip.clone();
-    const spineFwd = 0.18 + c * 0.75 + p.lean * 0.6 + (lift ? -0.25 : 0);
-    // torso basis
-    const tw = p.twist;
-    const up = new THREE.Vector3(Math.sin(p.side * 0.6) * 0.3, Math.cos(spineFwd), Math.sin(spineFwd)).normalize();
+    const spineFwd = bd ? 0.12 + c * 0.55 + p.side * 0.25 : 0.18 + c * 0.75 + p.lean * 0.6 + (lift ? -0.25 : 0);
+    // torso basis (a snowboarder stands sideways: regular stance, left foot forward, chest to the toe side)
+    const tw = p.twist + (bd ? -Math.PI / 2 + 0.35 : 0);
+    const up = bd
+      ? new THREE.Vector3(-Math.sin(spineFwd), Math.cos(spineFwd), p.lean * 0.15).normalize()
+      : new THREE.Vector3(Math.sin(p.side * 0.6) * 0.3, Math.cos(spineFwd), Math.sin(spineFwd)).normalize();
     const fwd0 = new THREE.Vector3(Math.sin(tw), 0, Math.cos(tw));
     const right = new THREE.Vector3().crossVectors(fwd0, up).normalize(); // points to the rider's right (-x when untwisted)
     const fwd = new THREE.Vector3().crossVectors(up, right).normalize();
@@ -500,14 +511,14 @@ export class Skier {
     // head: stays more upright than the spine so the rider looks ahead
     const head = P.head;
     head.position.copy(neck).addScaledVector(up, 0.06).add(new THREE.Vector3(0, 0.07, 0));
-    head.rotation.set(-spineFwd * 0.55 + (lift ? 0.1 : 0), tw * 0.6 + p.head, 0, 'YXZ');
+    head.rotation.set(bd ? -0.1 : -spineFwd * 0.55 + (lift ? 0.1 : 0), bd ? p.twist * 0.6 + p.head - 0.15 : tw * 0.6 + p.head, bd ? -spineFwd * 0.4 : 0, 'YXZ');
     // legs
     const ikOut = { mid: new THREE.Vector3(), end: new THREE.Vector3() };
     for (const [s, sx] of [['L', 1], ['R', -1]]) {
       const hj = hipC.clone().addScaledVector(right, -sx * 0.095).addScaledVector(up, -0.05);
-      const foot = new THREE.Vector3(sx * p.spread, footY, footZ);
+      const foot = bd ? new THREE.Vector3(0, footY, sx * 0.26) : new THREE.Vector3(sx * p.spread, footY, footZ);
       if (lobby) foot.set(sx * 0.13, 0.1, 0);
-      const pole = new THREE.Vector3(sx * 0.12, 0, 1);
+      const pole = bd ? new THREE.Vector3(-1, 0, sx * 0.25) : new THREE.Vector3(sx * 0.12, 0, 1);
       Skier.ik(hj, foot, 0.46, 0.44, pole, ikOut);
       Skier.seg(P['th' + s], hj, ikOut.mid, 0.46);
       Skier.seg(P['sh' + s], ikOut.mid, ikOut.end, 0.43);
@@ -517,8 +528,9 @@ export class Skier {
       pc.position.copy(ikOut.end).add(v3.set(0, -0.02, 0));
       pc.quaternion.setFromUnitVectors(Y, v3.subVectors(ikOut.mid, ikOut.end).normalize());
       boot.rotation.set(p.skiPitch, p.skiYaw * sx, p.skiRoll * sx);
+      if (bd) boot.rotation.set(0, -Math.PI / 2 + (sx > 0 ? 0.26 : -0.1), 0);
       const ski = P['ski' + s];
-      if (lobby) {
+      if (bd) { /* skis hidden */ } else if (lobby) {
         // skis held upright at the rider's right side
         ski.position.set(-0.37 + (s === 'L' ? 0.03 : 0), 0.9, s === 'L' ? 0.13 : 0.1);
         ski.rotation.set(Math.PI / 2 + 0.04, s === 'L' ? 0.05 : -0.05, Math.PI + 0.06, 'ZYX');
@@ -526,6 +538,14 @@ export class Skier {
         ski.position.copy(boot.position);
         ski.rotation.copy(boot.rotation);
       }
+    }
+    // the board: under both feet, pitched / turned / put on edge like the skis
+    if (this.isBoard) {
+      const B = P.board;
+      if (lobby) { B.position.set(-0.38, 0.8, 0.12); B.rotation.set(Math.PI / 2 + 0.05, 0, Math.PI + 0.08, 'ZYX'); }
+      else { B.position.set(0, footY - 0.1, footZ); B.rotation.set(p.skiPitch, p.skiYaw, p.skiRoll * 1.3, 'YXZ'); }
+      // boots sit on the board when it pitches or rolls in the air
+      if (!lobby) for (const s of ['L', 'R']) { const bt = P['boot' + s]; bt.position.y = B.position.y + (s === 'L' ? 1 : -1) * Math.sin(-p.skiPitch) * 0.26; }
     }
     // arms
     for (const [s, sx] of [['L', 1], ['R', -1]]) {
@@ -537,12 +557,15 @@ export class Skier {
       if (custom) hand = custom.clone();
       else if (lobby) hand = s === 'R' ? new THREE.Vector3(-0.33, 1.05, 0.12) : new THREE.Vector3(0.3, 0.88, 0.12);
       else if (lift) hand = s === 'L' ? new THREE.Vector3(0.05, 1.35 - c * 0.2, 0.28) : new THREE.Vector3(-0.3, 0.72, 0.18);
-      else {
+      else if (bd) {
+        // arms loose and out for balance: leading hand over the nose, trailing hand over the tail
+        hand = hipC.clone().add(v3.set(-0.12 - p.flail * 0.2, 0.32 + p.flail * 0.6 + c * 0.1, sx * (0.42 + p.flail * 0.2)));
+      } else {
         const sw = p.poleSwing * (s === 'L' ? 1 : -1);
         hand = hipC.clone().addScaledVector(right, -sx * (0.3 + p.flail * 0.4)).addScaledVector(up, 0.12 + p.flail * 0.6).addScaledVector(fwd, 0.32 + sw * 0.12);
         hand.y += p.flail * 0.2;
       }
-      const elbowPole = new THREE.Vector3(sx * 0.8, -0.6, -0.5).applyAxisAngle(Y, tw);
+      const elbowPole = bd ? new THREE.Vector3(0.3, -0.7, sx * 0.6) : new THREE.Vector3(sx * 0.8, -0.6, -0.5).applyAxisAngle(Y, tw);
       Skier.ik(sh, hand, 0.29, 0.27, elbowPole, ikOut);
       Skier.seg(P['ua' + s], sh, ikOut.mid, 0.29);
       Skier.seg(P['fa' + s], ikOut.mid, ikOut.end, 0.26);
@@ -556,7 +579,8 @@ export class Skier {
       // pole hangs from the fist
       const pl = P['pole' + s];
       pl.position.copy(ikOut.end).addScaledVector(v3, 0.04);
-      if (lobby) {
+      if (this.isBoard) { pl.visible = false; }
+      else if (lobby) {
         pl.visible = s === 'L';
         pl.rotation.set(0.05, 0, -0.04);
         pl.position.set(0.31, 1.0, 0.16);

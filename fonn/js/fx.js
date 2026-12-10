@@ -17,11 +17,13 @@ export class Tracks {
       m.frustumCulled = false;
       m.renderOrder = 1;
       scene.add(m);
-      return { g, pos, col, n: 0, head: 0, last: null };
+      return { g, m, pos, col, n: 0, head: 0, last: null };
     });
   }
   /** start a new line without erasing the old ones (respawns, lifts, crashes) */
   cut() { for (const l of this.lines) l.last = null; }
+  /** dim at night (the tracks are unlit) */
+  setLight(k) { for (const l of this.lines) l.m.material.color.setScalar(k); }
   reset() { for (const l of this.lines) { l.n = 0; l.head = 0; l.last = null; l.col.fill(0); l.g.attributes.color.needsUpdate = true; } }
   /** add a point for ski i; side = unit vector across the ski; on = touching the snow; depth 0..1 */
   add(i, p, side, on, depth = 0.5) {
@@ -63,15 +65,16 @@ export class Spray {
     g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: dotTexture() }, scale: { value: 600 } },
+      uniforms: { map: { value: dotTexture() }, scale: { value: 600 }, tint: { value: 1 } },
       vertexShader: `attribute float size; varying float vA; uniform float scale; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * scale / -mv.z; vA = clamp(size*3.0,0.0,1.0); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform sampler2D map; varying float vA; void main(){ vec4 c = texture2D(map, gl_PointCoord); gl_FragColor = vec4(vec3(0.97,0.98,1.0), c.a * 0.85 * vA); }`,
+      fragmentShader: `uniform sampler2D map; uniform float tint; varying float vA; void main(){ vec4 c = texture2D(map, gl_PointCoord); gl_FragColor = vec4(vec3(0.97,0.98,1.0) * tint, c.a * 0.85 * vA); }`,
       transparent: true, depthWrite: false,
     });
     this.points = new THREE.Points(g, mat);
     this.points.frustumCulled = false;
     scene.add(this.points);
     this.i = 0;
+    this.mat = mat;
   }
   emit(pos, vel, count, spread = 1.5, up = 1.5, size = 0.25) {
     for (let k = 0; k < count; k++) {
@@ -109,15 +112,18 @@ export class Snowfall {
     this.points = new THREE.Points(g, this.mat);
     this.points.frustumCulled = false;
     scene.add(this.points);
-    this.t = 0;
+    this.t = 0; this.amount = 1; this.live = n;
   }
+  /** 0..1 share of the flakes that fall (the weather sets it) */
+  setAmount(k) { this.amount = k; this.mat.size = 0.07 + 0.07 * k; this.live = Math.max(0, Math.round(this.n * k)); this.points.geometry.setDrawRange(0, this.live); this.points.visible = this.live > 0; }
   update(dt, cam) {
     this.t += dt;
     const p = this.points.geometry.attributes.position, a = p.array, B = this.box, h = B / 2;
     const w = (v, c) => c + ((((v - c + h) % B) + B) % B) - h;
-    for (let i = 0; i < this.n; i++) {
-      a[i * 3 + 1] -= dt * (0.8 + (i % 7) * 0.08);
-      a[i * 3] += Math.sin(this.t * 0.7 + i) * dt * 0.3;
+    const fast = 1 + this.amount * 0.8; // heavier snow falls a little faster and slants in the wind
+    for (let i = 0; i < this.live; i++) {
+      a[i * 3 + 1] -= dt * (0.8 + (i % 7) * 0.08) * fast;
+      a[i * 3] += (Math.sin(this.t * 0.7 + i) * 0.3 + this.amount * 0.9) * dt;
       a[i * 3] = w(a[i * 3], cam.x); a[i * 3 + 1] = w(a[i * 3 + 1], cam.y); a[i * 3 + 2] = w(a[i * 3 + 2], cam.z);
     }
     p.needsUpdate = true;

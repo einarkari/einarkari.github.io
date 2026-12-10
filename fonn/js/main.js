@@ -1,18 +1,19 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=7';
-import { buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=7';
-import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=7';
-import { Skier, SKIER_OPTS } from './skier.js?v=7';
-import { Rider } from './rider.js?v=7';
-import { Tracks, Spray, Snowfall } from './fx.js?v=7';
-import { Input } from './input.js?v=7';
-import { Sound } from './audio.js?v=7';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=7';
-import { Account, cleanName } from './account.js?v=7';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=7';
-import { Thumbs } from './thumbs.js?v=7';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=7';
+import { PARKS, SUMMIT } from './parks.js?v=8';
+import { Atmos } from './atmos.js?v=8';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt } from './terrain.js?v=8';
+import { makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, pineGeometry, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=8';
+import { Skier, SKIER_OPTS } from './skier.js?v=8';
+import { Rider } from './rider.js?v=8';
+import { Tracks, Spray, Snowfall } from './fx.js?v=8';
+import { Input } from './input.js?v=8';
+import { Sound } from './audio.js?v=8';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=8';
+import { Account, cleanName } from './account.js?v=8';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=8';
+import { Thumbs } from './thumbs.js?v=8';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=8';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -25,7 +26,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const career = new Career();
 const S = career.data.settings;
 // pr = highest pixel ratio; dynamic resolution drops toward min when the frame rate sags
-const QUALITY = { low: { pr: 1, min: 0.7, shadow: true, soft: false }, medium: { pr: 1.25, min: 0.75, shadow: true, soft: false }, high: { pr: 1.5, min: 0.85, shadow: true, soft: true }, ultra: { pr: 2, min: 1, shadow: true, soft: true } };
+const QUALITY = { low: { pr: 1.5, min: 0.8, shadow: true, soft: false }, medium: { pr: 1.75, min: 0.9, shadow: true, soft: false }, high: { pr: 2, min: 1, shadow: true, soft: true }, ultra: { pr: 2.5, min: 1.25, shadow: true, soft: true } };
 // update 5: tablets that saved a heavier setting before the iPad work get the light default once
 if (isTablet && !S.tabletReset) { S.quality = ''; S.tabletReset = 1; career.save(); }
 let quality = params.get('q') || S.quality || (isTablet ? 'low' : 'high');
@@ -233,7 +234,7 @@ function buildMapRuns(sc) {
 }
 
 // ------------------------------------------------------------------ distance culling (tablets: fewer draw calls)
-let terrain = null, cullT = 0;
+let terrain = null, cullT = 0, atmos = null, fences = null, wxT = 0;
 const PROPS = [];
 const CULL = { low: 260, medium: 420, high: 650, ultra: 1e9 }[quality] || 650;
 function collectProps(roots) {
@@ -258,8 +259,8 @@ function cullProps(cam) {
 
 async function buildMountain() {
   const sc = W.scene;
-  const { env } = makeSky(sc, renderer);
-  W.env = env;
+  const { env, sky } = makeSky(sc, renderer);
+  W.env = env; W.sky = sky;
   lights = makeLights(sc, quality);
   if (!renderer.shadowMap.enabled) lights.sun.castShadow = false;
   progress(0.12, 'Shaping the mountain…');
@@ -269,7 +270,7 @@ async function buildMountain() {
   await frame();
   const before = new Set(sc.children);
   const pk = buildParks(sc);
-  buildFences(sc);
+  fences = buildFences(sc);
   rails = pk.rails;
   progress(0.72, 'Planting the forest…');
   await frame();
@@ -281,12 +282,15 @@ async function buildMountain() {
   collectProps(sc.children.filter(o => !before.has(o)));
   tracks = new Tracks(sc);
   spray = new Spray(sc);
-  wsnow = new Snowfall(sc, quality === 'low' ? 450 : isTouch ? 700 : 1600, 50);
+  wsnow = new Snowfall(sc, quality === 'low' ? 900 : isTouch ? 1300 : 2400, 50);
+  const ov = params.has('time') || params.has('wx') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined } : null;
+  atmos = new Atmos({ scene: sc, sky, lights, renderer, snow: wsnow, sunDir: SUN_DIR, override: ov });
+  atmos.floodMats.push(FLOOD);
   me = new Skier(career.look());
   me.setEnv(env);
   sc.add(me.root);
   rider = new Rider({ rails, trees, tracks, spray, sound, onLand, onGrind, onBail, onLiftEnd });
-  rider.stats = career.skiStats();
+  (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
   liftBar = makeLiftBar();
   sc.add(liftBar);
   mapRuns = buildMapRuns(sc);
@@ -405,7 +409,7 @@ function renderLocker() {
       career.equip(it.id);
       L.sk.setLook(career.look());
       if (me) me.setLook(career.look());
-      rider && (rider.stats = career.skiStats());
+      rider && (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
       party.updateMe(meInfo());
       renderLocker();
     };
@@ -467,7 +471,7 @@ function openBuy(o) {
     `<button class="cta sm" id="buyGo" ${can ? '' : 'disabled'}><span>${can ? 'Buy and wear' : 'Need ' + fmtInt(price - career.data.coins) + ' more'}</span><span class="coin" style="font-family:var(--body);font-size:18px">${fmtInt(price)}</span></button>`}
     <button class="btn" id="buyClose">Close</button>`);
   thumbs.get('b-' + (o.kind === 'look' ? o.look.id : o.item.id) + '-' + career.data.skin, lookFor(o), o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const i = $('buyImg'); if (i) i.src = u; });
-  const wear = () => { for (const id of ids) career.equip(id); L.sk.setLook(career.look()); me && me.setLook(career.look()); rider && (rider.stats = career.skiStats()); party.updateMe(meInfo()); };
+  const wear = () => { for (const id of ids) career.equip(id); L.sk.setLook(career.look()); me && me.setLook(career.look()); rider && (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board'); party.updateMe(meInfo()); };
   if ($('buyGo')) $('buyGo').onclick = () => { if (career.buy(ids, price)) { sound.coins(); wear(); closeModal(); toast(`${name} is yours`); if (tab === 'shop') renderShop(); else if (tab === 'locker') renderLocker(); } };
   if ($('buyWear')) $('buyWear').onclick = () => { wear(); closeModal(); toast(`Wearing ${name}`); if (tab === 'locker') renderLocker(); };
   $('buyClose').onclick = closeModal;
@@ -873,7 +877,7 @@ function goRide(parkId) {
     W.scene.fog.density = 0.00017;
     me.root.visible = true;
     me.setLook(career.look());
-    rider.stats = career.skiStats();
+    (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
     spawnAt(p);
     placeChase(true);
     combo = null; run = null;
@@ -1134,7 +1138,7 @@ function placeChase(snap = false, dt = 0.016) {
   if (rider.state === 'crash') yaw = chaseYaw;
   if (snap) chaseYaw = yaw;
   else chaseYaw += wrapPi(yaw - chaseYaw) * (1 - Math.exp(-(rider.state === 'air' ? 2.2 : 4) * dt));
-  const dist = 5.4 * S.cam + Math.min(2.5, sp * 0.06), hgt = 2.1 * S.cam + Math.min(1, sp * 0.02);
+  const dist = 3.9 * S.cam + Math.min(1.8, sp * 0.045), hgt = 1.6 * S.cam + Math.min(0.7, sp * 0.015);
   _cv.set(rider.pos.x - Math.sin(chaseYaw) * dist, rider.pos.y + hgt, rider.pos.z - Math.cos(chaseYaw) * dist);
   // on the lift, sit off to the park side so the towers don't sweep through the view
   if (rider.state === 'lift' && rider.lift) { _cv.x -= rider.lift.L.side * 3.2; _cv.y += 0.8; }
@@ -1143,7 +1147,7 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) W.camera.position.copy(_cv); else W.camera.position.lerp(_cv, 1 - Math.exp(-7 * dt));
   const cg = height(W.camera.position.x, W.camera.position.z) + 0.8;
   if (W.camera.position.y < cg) W.camera.position.y = cg;
-  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 2.5, rider.pos.y + 1.0, rider.pos.z + Math.cos(chaseYaw) * 2.5);
+  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 2.2, rider.pos.y + 0.95, rider.pos.z + Math.cos(chaseYaw) * 2.2);
   W.camera.lookAt(_ct);
   const fov = 60 + Math.min(14, sp * 0.45);
   W.camera.fov = damp(W.camera.fov, fov, 3, dt || 0.016);
@@ -1380,7 +1384,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, renderer, prof: PROF };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1401,6 +1405,13 @@ function loop(now) {
   }
   for (const l of lifts) l.update(dt);
   spray.update(dt);
+  if (atmos && (state === 'parks' || state === 'ride')) {
+    atmos.update(W.camera.position, { mapView: state === 'parks' });
+    const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
+    tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
+    if (fences) fences.lamps.color.set(0x8a8f96).lerp(new THREE.Color(0xfff1c8), atmos.night).multiplyScalar(1 + atmos.night * 1.5);
+    wxT -= dt; if (wxT < 0) { wxT = 1; const el = $('hudWx'); if (el) el.textContent = atmos.label(); }
+  }
   cullT -= dt;
   if (cullT < 0 && terrain && (state === 'parks' || state === 'ride')) {
     cullT = 0.2;

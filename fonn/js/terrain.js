@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=7';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=7';
+import { PARKS } from './parks.js?v=8';
+import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=8';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -260,11 +260,13 @@ float fsn(vec2 q){ return fvn(q*0.9)*0.5 + fvn(q*2.7)*0.3 + fvn(q*7.9)*0.2; }
 
 // photo textures (made with Higgsfield): groomed corduroy snow and Icelandic basalt, tiled in world space
 const TEX = {};
+/** 0 by day, 1 at night: floodlights on the groomed runs (set by the weather/time system) */
+export const FLOOD = { value: 0 };
 export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array([224, 224, 224, 255]), 1, 1); t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=7'), one('rock', 'tex/rock.jpg?v=7')]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=8'), one('rock', 'tex/rock.jpg?v=8')]);
 })();
 
 export function makeSnowMaterial(opts = {}) {
@@ -272,11 +274,12 @@ export function makeSnowMaterial(opts = {}) {
   mat.onBeforeCompile = sh => {
     sh.uniforms.snowTex = { value: TEX.snow };
     sh.uniforms.rockTex = { value: TEX.rock };
+    sh.uniforms.uFlood = FLOOD;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float groom;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform float uFlood;\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float slope = 1.0 - normalize(vWNrm).y;
@@ -335,6 +338,12 @@ export function makeSnowMaterial(opts = {}) {
           float dist = length(cameraPosition - vWPos);
           float sp = step(0.9965, r) * (1.0 - gRock) * (1.0 - smoothstep(5.0, 28.0, dist));
           totalEmissiveRadiance += vec3(0.9, 0.95, 1.0) * sp * 1.3;
+          // floodlights: warm pools of light down the runs from masts every 40 m
+          if (uFlood > 0.001) {
+            float pool = 0.5 + 0.5 * cos(vWPos.z * 0.15708);
+            float lit = smoothstep(0.05, 0.6, vGroom) * (0.1 + 0.32 * pool * pool) * (1.0 - smoothstep(250.0, 1400.0, dist));
+            totalEmissiveRadiance += vec3(1.0, 0.85, 0.62) * uFlood * lit * (0.6 + 0.4 * diffuseColor.r);
+          }
         }`);
   };
   mat.customProgramCacheKey = () => 'fonn-snow';

@@ -192,6 +192,7 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 /* ---------------------------------------------------------------- HUD */
 #hud { pointer-events: none; }
 #hud .pname { position: absolute; left: calc(18px + var(--sl)); top: calc(10px + var(--st)); font-size: 38px; text-shadow: 0 3px 0 rgba(0,0,0,0.25), 0 0 20px rgba(0,0,0,0.2); }
+#hud .wx { position: absolute; left: calc(18px + var(--sl)); top: calc(58px + var(--st)); font-size: 11px; letter-spacing: .16em; padding: 4px 9px; border-radius: 99px; background: rgba(15,18,28,0.45); }
 #hud .score { position: absolute; right: calc(20px + var(--sr)); top: calc(14px + var(--st)); text-align: right; }
 #hud .score .mk { font-size: 44px; text-shadow: 0 3px 0 rgba(0,0,0,0.3); }
 #hud .score .caps { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
@@ -407,6 +408,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
 <!-- in game -->
 <div id="hud" class="screen" hidden>
   <div class="pname mk" id="hudPark"></div>
+  <div class="wx caps" id="hudWx"></div>
   <div class="roster" id="roster"></div>
   <div class="score"><div class="caps">Session</div><div class="mk" id="hudScore">0</div><div class="caps" id="hudCoins"></div></div>
   <button class="btn menu" id="hudMenu"><span class="key">ESC</span> Menu</button>
@@ -456,6 +458,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=7"></script>
+<script type="module" src="js/main.js?v=8"></script>
 </body>
 </html>

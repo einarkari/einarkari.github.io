@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=7';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=7';
-import { rng, clamp, smooth, lerp } from './util.js?v=7';
+import { PARKS } from './parks.js?v=8';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=8';
+import { rng, clamp, smooth, lerp } from './util.js?v=8';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -603,5 +603,26 @@ export function buildFences(scene) {
   pm.instanceMatrix.needsUpdate = true;
   pm.computeBoundingSphere();
   scene.add(pm);
-  return { net, poles: pm };
+  // floodlight masts every 40 m (world z), alternating sides, aimed at the run; the snow shader paints their pools
+  const masts = [];
+  for (const p of PARKS) {
+    const [a, b] = fenceSpan(p);
+    for (let z = Math.ceil(a / 40) * 40, k = 0; z <= b; z += 40, k++) {
+      const side = k % 2 ? 1 : -1, x = centerX(p, z) + side * (p.hw + FENCE + 1.5);
+      masts.push([x, height(x, z) - 0.2, z, side]);
+    }
+  }
+  const mg = new THREE.CylinderGeometry(0.09, 0.14, 9, 6); mg.translate(0, 4.5, 0);
+  const hg = new THREE.BoxGeometry(1.3, 0.45, 0.35); hg.translate(0, 0, 0);
+  const mastM = new THREE.InstancedMesh(mg, new THREE.MeshLambertMaterial({ color: 0x4a4f57 }), masts.length);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0x8a8f96 });
+  const headM = new THREE.InstancedMesh(hg, headMat, masts.length);
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
+  masts.forEach(([x, y, z, side], i) => {
+    m.makeTranslation(x, y, z); mastM.setMatrixAt(i, m);
+    e.set(0, 0, side * 0.6); q.setFromEuler(e);
+    m.compose(v.set(x - side * 0.4, y + 9, z), q, sc); headM.setMatrixAt(i, m);
+  });
+  for (const im of [mastM, headM]) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); scene.add(im); }
+  return { net, poles: pm, lamps: headMat };
 }
