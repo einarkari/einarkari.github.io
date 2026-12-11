@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Fönn v2: the freestyle ski game rebuilt in Unreal Engine 5. First look at the Tindur slope, tricks and golden-hour light.">
+<meta name="theme-color" content="#151821">
+<meta property="og:title" content="Fönn v2 · First look">
+<meta property="og:description" content="The freestyle ski game rebuilt in Unreal Engine 5.">
+<meta property="og:image" content="https://einarkari.com/fonn2/img/hero.jpg">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<title>Fönn v2 · First look</title>
+<style>
+@font-face { font-family: "Permanent Marker"; src: url(../fonn/fonts/permanent-marker.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url(../fonn/fonts/dm-sans-latin.woff2) format("woff2"); font-weight: 100 1000; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "DM Sans"; src: url(../fonn/fonts/dm-sans-latin-ext.woff2) format("woff2"); font-weight: 100 1000; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1EFF; }
+:root { --ink:#f6f4ef; --dim:#b4bccb; --mute:#7d8698; --line:rgba(255,255,255,.12); --hot:#ff5a36; --cream:#f3efe6; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #151821; color: var(--ink); font: 17px/1.55 "DM Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+.mk { font-family: "Permanent Marker", Impact, sans-serif; text-transform: uppercase; font-weight: 400; line-height: .95; }
+.caps { text-transform: uppercase; letter-spacing: .14em; font-weight: 600; font-size: 12px; color: var(--dim); }
+header.hero { position: relative; min-height: min(86vh, 760px); display: flex; align-items: flex-end; overflow: hidden; }
+header.hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+header.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(21,24,33,.15) 0%, rgba(21,24,33,.2) 45%, #151821 100%); }
+.hero .wrap { position: relative; z-index: 1; padding: 0 0 56px; }
+.logo { font-size: clamp(64px, 13vw, 148px); transform: skewX(-8deg); margin: 0; }
+.logo small { font-size: .38em; color: var(--hot); margin-left: .15em; }
+.tag { max-width: 560px; font-size: 19px; color: var(--ink); margin: 14px 0 22px; }
+.pill { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line); background: rgba(21,24,33,.6); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-radius: 999px; padding: 6px 14px; font-size: 14px; color: var(--dim); }
+.pill b { width: 8px; height: 8px; border-radius: 50%; background: var(--hot); }
+.back { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 20px; z-index: 2; text-decoration: none; font-size: 14px; color: var(--ink); background: rgba(21,24,33,.6); border-radius: 999px; padding: 6px 12px; }
+section { padding: 56px 0; }
+h2 { font-size: clamp(30px, 5vw, 44px); margin: 0 0 22px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+figure { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #1c202b; }
+figure.wide { grid-column: 1 / -1; }
+figure img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; cursor: zoom-in; }
+figcaption { padding: 12px 16px 14px; font-size: 15px; color: var(--dim); }
+figcaption strong { color: var(--ink); font-weight: 600; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px; background: #1c202b; }
+.card h3 { margin: 0 0 10px; font-size: 26px; }
+.card ul { margin: 0; padding-left: 20px; color: var(--dim); }
+.card li { margin: 4px 0; }
+.cta { display: inline-flex; align-items: center; gap: 12px; background: var(--cream); color: #121318; border-radius: 6px; padding: 12px 20px 10px; font-family: "Permanent Marker", Impact, sans-serif; font-size: 24px; text-transform: uppercase; text-decoration: none; white-space: nowrap; box-shadow: 0 5px 0 rgba(0,0,0,.25); }
+footer { padding: 40px 0 60px; color: var(--mute); font-size: 14px; border-top: 1px solid var(--line); }
+dialog { padding: 0; border: 0; background: transparent; max-width: 96vw; }
+dialog::backdrop { background: rgba(10,12,18,.92); }
+dialog img { max-height: 90vh; border-radius: 8px; }
+@media (max-width: 760px) { .grid, .cols { grid-template-columns: 1fr; } .cta { font-size: 19px; } .tag { font-size: 17px; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <a class="back" href="../">← einarkari.com</a>
+  <img src="img/hero.jpg" alt="Fönn v2 in Unreal Engine 5: a rider mid-air above the Tindur park at golden hour" fetchpriority="high">
+  <div class="wrap">
+    <span class="pill"><b></b>In development · First look</span>
+    <h1 class="logo mk">Fönn<small>v2</small></h1>
+    <p class="tag">The freestyle ski game, rebuilt from the snow up in Unreal Engine 5 with Blender-made models, real sunlight and a brand new trick system.</p>
+    <a class="cta" href="../fonn/">Play the web version →</a>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <p class="caps">Real in-game screenshots</p>
+    <h2 class="mk">The Tindur slope</h2>
+    <div class="grid" id="shots">
+      <figure class="wide"><img src="img/3-double-cork.jpg" alt="Fönn v2 screenshot: Double Cork 900 Safety off the big kicker" loading="lazy" width="1280" height="720"><figcaption><strong>Double Cork 900 Safety off the big kicker.</strong> The trick name builds itself from the spin, flip and grab you do in the air.</figcaption></figure>
+      <figure><img src="img/4-rail.jpg" alt="Fönn v2 screenshot: 50-50 on the rail" loading="lazy" width="1280" height="720"><figcaption><strong>50-50 on the rail.</strong> Rails pull you on when you line up, and grinds score by length.</figcaption></figure>
+      <figure><img src="img/5-park.jpg" alt="Fönn v2 screenshot: The park" loading="lazy" width="1280" height="720"><figcaption><strong>The park.</strong> Corduroy snow, safety nets, kickers and a step-down.</figcaption></figure>
+      <figure><img src="img/2-drop-in.jpg" alt="Fönn v2 screenshot: Dropping in" loading="lazy" width="1280" height="720"><figcaption><strong>Dropping in.</strong> The run starts at the top of Tindur, under the basalt ridges.</figcaption></figure>
+      <figure><img src="img/6-finish.jpg" alt="Fönn v2 screenshot: Run complete" loading="lazy" width="1280" height="720"><figcaption><strong>Run complete.</strong> Score, time and your best run at the finish. The lift takes you back up.</figcaption></figure>
+      <figure class="wide"><img src="img/1-menu.jpg" alt="Fönn v2 screenshot: Main menu" loading="lazy" width="1280" height="720"><figcaption><strong>Main menu.</strong> Your rider waits on the snow while you pick Ride.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap cols">
+    <div class="card">
+      <h3 class="mk">In the first build</h3>
+      <ul>
+        <li>Tindur: a 750 m slope with a start hut, three kickers, a step-down, a rail and a box</li>
+        <li>Carving, tuck, braking and hold-to-pop jumps</li>
+        <li>Spins up to 1440, flips and corks, four grabs, rail and box grinds</li>
+        <li>Trick names built from their parts, with height, grab and combo bonuses</li>
+        <li>Clean, sketchy or crash landings</li>
+        <li>Golden-hour light, corduroy snow, basalt rocks and spruce trees</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 class="mk">Coming next</h3>
+      <ul>
+        <li>Landing feel tuned by riding it</li>
+        <li>The rest of the mountain: Norðurljós, Hraun pipe, Birki and the town</li>
+        <li>Parties with friends</li>
+        <li>Music and a full sound set</li>
+        <li>An iPad version</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">Fönn v2 is an original game by Einar Kári, made with Unreal Engine 5 and Blender. Screenshots from the development build, December 2026.</div>
+</footer>
+
+<dialog id="zoom"><img alt=""></dialog>
+<script>
+const d = document.getElementById('zoom'), di = d.querySelector('img');
+document.querySelectorAll('figure img').forEach(i => i.addEventListener('click', () => { di.src = i.src; di.alt = i.alt; d.showModal(); }));
+d.addEventListener('click', () => d.close());
+</script>
+</body>
+</html>
