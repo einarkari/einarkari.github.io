@@ -131,9 +131,10 @@ export class Atmos {
     const day = smooth(-0.06, 0.18, e), night = 1 - smooth(-0.14, 0.02, e);
     this.day = day; this.night = night;
     const az = Math.PI * (h - 6) / 12; // 0 = east, pi = west
-    const el = Math.max(0.12, e) * 0.95; // keep the light a little above the hills for shadows
+    // a low northern winter sun that stays down-valley, so riders head into warm back light like the v2 look
+    const el = Math.max(0.1, e) * 0.62; // highest about 35 degrees at noon
     const sd = this.sunDir;
-    sd.set(Math.cos(az) * 0.85, 0, 0.55 + Math.sin(az) * 0.3).normalize().multiplyScalar(Math.cos(el)); sd.y = Math.sin(el); sd.normalize();
+    sd.set(Math.cos(az) * 0.5, 0, 0.78 + Math.sin(az) * 0.12).normalize().multiplyScalar(Math.cos(el)); sd.y = Math.sin(el); sd.normalize();
     // the sky shader gets the true sun (below the horizon at night: it goes dark on its own)
     const u = this.sky.material.uniforms;
     u.sunPosition.value.set(sd.x, Math.max(-0.3, e), sd.z).normalize().multiplyScalar(1000);

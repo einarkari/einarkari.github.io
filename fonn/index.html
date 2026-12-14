@@ -87,18 +87,40 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 #menu { pointer-events: none; }
 #menu > * { pointer-events: auto; }
 .nav { position: absolute; left: calc(24px + var(--sl)); right: calc(24px + var(--sr)); top: calc(14px + var(--st)); display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
-.nav .brand { font-family: var(--display); font-size: 30px; margin-right: 18px; transform: rotate(-4deg); text-shadow: 0 3px 0 rgba(0,0,0,0.3); }
-.nav .tab { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-size: 21px; padding: 6px 12px; color: rgba(255,255,255,0.72); border-bottom: 3px solid transparent; margin-bottom: -11px; }
+.nav .brand { font-family: var(--body); font-weight: 1000; font-style: italic; text-transform: uppercase; letter-spacing: -.04em; font-size: 30px; margin-right: 18px; transform: skewX(-9deg); text-shadow: 2px 3px 0 rgba(0,0,0,0.25); }
+.nav .tab { display: flex; align-items: center; gap: 8px; font-family: var(--body); font-weight: 700; font-size: 14px; letter-spacing: .16em; text-transform: uppercase; padding: 10px 12px; color: rgba(255,255,255,0.78); border-bottom: 2px solid transparent; margin-bottom: -9px; text-shadow: 0 1px 6px rgba(30,20,40,.3); }
 .nav .tab svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .nav .tab:hover { color: #fff; }
 .nav .tab.on { color: #fff; border-color: #fff; }
 .nav .sp { flex: 1; }
-.nav .ibtn { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(21,24,33,0.7); font-weight: 700; }
+.nav .ibtn { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid rgba(255,255,255,.2); background: rgba(196,206,225,.32); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); font-weight: 700; letter-spacing: .06em; }
 .nav .ibtn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 .nav .ibtn .badge { background: var(--hot); color: #fff; border-radius: 9px; padding: 0 7px; font-size: 12px; }
 .nav .ibtn.coins { font-size: 16px; }
 .page { position: absolute; left: calc(24px + var(--sl)); right: calc(24px + var(--sr)); top: calc(86px + var(--st)); bottom: calc(18px + var(--sb)); }
 
+/* home: v2 look (Fönn 2.0 menu): big sheared logo, frosted glass buttons */
+.v2col { gap: 10px; width: min(440px, 42vw); }
+.v2hero { margin: 14px 0 12px; }
+.v2hero .kick { display: flex; align-items: center; gap: 12px; font: 700 13px var(--body); letter-spacing: .26em; text-transform: uppercase; color: rgba(255,255,255,.92); text-shadow: 0 1px 6px rgba(30,20,40,.35); }
+.v2hero .kick::before { content: ""; width: 22px; height: 1.5px; background: currentColor; }
+.v2hero .ttl { font-family: var(--body); font-weight: 1000; font-style: italic; font-size: clamp(64px, 9.5vw, 128px); line-height: .9; letter-spacing: -.045em; text-transform: uppercase; color: #fff; transform: skewX(-9deg); transform-origin: left bottom; text-shadow: 4px 5px 0 rgba(30,22,40,.33); margin-top: 14px; padding-right: .08em; }
+.gl { display: grid; grid-template-columns: 30px 1px 1fr auto auto; align-items: center; gap: 0 16px; min-height: 68px; padding: 10px 20px; border-radius: 16px; background: rgba(196,206,225,.32); -webkit-backdrop-filter: blur(14px) saturate(1.15); backdrop-filter: blur(14px) saturate(1.15); border: 1px solid rgba(255,255,255,.2); color: #fff; text-align: left; transition: background .15s, color .15s, transform .1s; }
+.gl:hover, .gl.hot { background: rgba(239,242,248,.92); color: #50596f; }
+.gl:active { transform: translateY(1px); }
+.gl svg { width: 30px; height: 30px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.gl .dv { width: 1px; height: 30px; background: currentColor; opacity: .35; }
+.gl .lb { display: flex; flex-direction: column; gap: 3px; font: 700 21px var(--body); letter-spacing: .16em; text-transform: uppercase; min-width: 0; }
+.gl .lb small { font: 500 12.5px var(--body); letter-spacing: .02em; text-transform: none; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl .lb small b { font-weight: 700; }
+.gl .k { font: 700 11px var(--body); letter-spacing: .1em; border: 1.5px solid currentColor; border-radius: 7px; padding: 3px 7px; opacity: .75; }
+.gl .ch { font-size: 30px; line-height: 1; font-weight: 400; margin-top: -3px; }
+.glp { margin-top: auto; border-radius: 16px; padding: 14px 16px 16px; background: rgba(39,44,53,.42); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.14); }
+.glp .caps { color: rgba(255,255,255,.88); }
+.glp .chal .row { background: rgba(255,255,255,.1); color: #fff; font-weight: 600; }
+.glp .chal .row .p { background: rgba(255,255,255,.16); }
+.glp .chal .row .p i { background: #e39961; }
+#menu.home .nav .brand { visibility: hidden; }
 /* home cards */
 .col { position: absolute; left: 0; top: 0; bottom: 0; width: min(430px, 40vw); display: flex; flex-direction: column; gap: 14px; }
 .card { border-radius: 10px; overflow: hidden; position: relative; border: 1px solid var(--line); }
@@ -295,7 +317,9 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   .nav .tab span { display: none; }
   .nav .brand { font-size: 24px; margin-right: 4px; }
   .col { width: min(360px, 92vw); }
-  .card.sky, .card.red { display: none; }
+  .card.sky, .card.red, .glp { display: none; }
+  .v2col { width: min(360px, 92vw); }
+  .v2hero .ttl { font-size: 64px; }
   .links { display: none; }
   .locker { width: 100%; background: rgba(21,24,33,0.9); top: auto; height: 55%; }
   .stats { position: static; width: auto; }
@@ -304,7 +328,10 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   .pinfo .mk { font-size: 40px; }
 }
 @media (max-height: 520px) {
-  .card.sky, .card.red { display: none; }
+  .card.sky, .card.red, .glp { display: none; }
+  .v2hero .ttl { font-size: 54px; }
+  .gl { min-height: 52px; padding: 6px 16px; }
+  .gl .lb small { display: none; }
 }
 </style>
 </head>
@@ -361,26 +388,26 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   </div>
 
   <div class="page" data-page="home">
-    <div class="col">
-      <div class="card sky">
-        <span class="tag">Daily challenges</span>
+    <div class="col v2col">
+      <div class="v2hero"><div class="kick">Freestyle skiing game</div><div class="ttl">Fönn</div></div>
+      <button class="gl hot" id="rideBtn">
+        <svg viewBox="0 0 24 24"><path d="M2 20 L9 7 L13 13 L15.5 10 L22 20 Z"/></svg><i class="dv"></i>
+        <span class="lb">Ride<small><b id="modeName">Solo</b> · <span id="modeSub">Free ride all seven parks</span></small></span>
+        <span class="k">ENTER</span><span class="ch">›</span>
+      </button>
+      <button class="gl" id="townCard">
+        <svg viewBox="0 0 24 24"><path d="M3 21 V11 L8 7 L13 11 V21 Z M13 21 V9 L17.5 5 L22 9 V21 Z"/><path d="M7 21 V16 H9 V21 M16 13 H19 M16 17 H19"/></svg><i class="dv"></i>
+        <span class="lb">Town<small>Walk round Þorpið, pool at Kráin, buy gear</small></span>
+        <span class="ch">›</span>
+      </button>
+      <button class="gl" id="partyCard">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20 C3 14 15 14 16 20"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14 C20 14 22 16 22 19"/></svg><i class="dv"></i>
+        <span class="lb"><span id="partyCardT">Ride with friends</span><small id="partyCardS">Parties of up to 10 riders</small></span>
+        <span class="ch">›</span>
+      </button>
+      <div class="glp">
+        <div class="caps">Daily challenges</div>
         <div class="chal" id="chal"></div>
-      </div>
-      <button class="card red" id="partyCard">
-        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20 C3 14 15 14 16 20"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14 C20 14 22 16 22 19"/></svg>
-        <div style="text-align:left"><div class="mk" id="partyCardT">Ride with friends</div><div class="sub" id="partyCardS">Parties of up to 10 riders</div></div>
-        <div class="go">›</div>
-      </button>
-      <button class="card red town" id="townCard">
-        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M3 21 V11 L8 7 L13 11 V21 Z M13 21 V9 L17.5 5 L22 9 V21 Z"/><path d="M7 21 V16 H9 V21 M16 13 H19 M16 17 H19"/></svg>
-        <div style="text-align:left"><div class="mk">Go to town</div><div class="sub">Walk around Þorpið with friends, play pool at Kráin, buy gear, then go skiing</div></div>
-        <div class="go">›</div>
-      </button>
-      <div class="card mode dots">
-        <div class="caps">Game mode</div>
-        <div class="mk" id="modeName">Solo</div>
-        <div style="color:var(--dim)" id="modeSub">Free ride all six parks</div>
-        <button class="cta" id="rideBtn"><span>Ride</span><span style="display:flex;gap:14px;align-items:center"><span class="k">ENTER</span><span class="arr">↗</span></span></button>
       </div>
     </div>
     <div class="ridername" id="riderName">Rider</div>

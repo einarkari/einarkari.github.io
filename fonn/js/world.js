@@ -57,6 +57,140 @@ export function makeLights(scene, quality) {
   return { hemi, sun, follow(p) { sun.position.copy(p).addScaledVector(SUN_DIR, 300); sun.target.position.copy(p); } };
 }
 
+// ------------------------------------------------------------------ v2 backdrop (Fönn 2.0)
+// The Blender-made mountains from the Unreal version: a ring of peaks round the valley (four quarters), the volcano
+// standing in the gap down-valley, and basalt crags and boulders on the steep ground. Real metres; the ring is scaled
+// to fit round Fannfell. The far ground in terrain.js sinks under the ring so the peaks make the skyline.
+export const RING = { s: 1.3, x: 0, y: 330, z: 1024 };
+export const VOLCANO = { x: -2730, y: -40, z: 7784, s: 1.3, rot: 20 * Math.PI / 180 };
+export const ROCKS = []; // { x, z, r2 }: the forest keeps clear of the crags
+const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=12`).catch(e => { console.warn(n, e); return null; });
+export const backdropReady = Promise.all([glb('peaks'), glb('volcano'), glb('basalt')]);
+
+function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
+  m.envMapIntensity = env; m.roughness = Math.max(m.roughness, rough); m.metalness = 0;
+  if (m.normalScale) m.normalScale.set(1.4, 1.4);
+  return m;
+}
+
+export async function buildBackdrop(scene, quality) {
+  const [peaks, volcano, basalt] = await backdropReady;
+  const group = new THREE.Group();
+  group.name = 'backdrop';
+  if (peaks) {
+    const P = peaks.scene;
+    P.scale.setScalar(RING.s); P.position.set(RING.x, RING.y, RING.z);
+    P.traverse(o => { if (o.isMesh) { farMaterial(o.material); o.castShadow = o.receiveShadow = false; o.matrixAutoUpdate = false; } });
+    group.add(P);
+  }
+  if (volcano) {
+    const V = volcano.scene;
+    V.scale.setScalar(VOLCANO.s); V.position.set(VOLCANO.x, VOLCANO.y, VOLCANO.z); V.rotation.y = VOLCANO.rot;
+    V.traverse(o => { if (o.isMesh) { farMaterial(o.material); o.castShadow = o.receiveShadow = false; } });
+    group.add(V);
+    group.add(steam());
+  }
+  group.traverse(o => o.updateMatrix());
+  group.updateMatrixWorld(true);
+  scene.add(group);
+  const crags = basalt ? buildCrags(scene, basalt.scene, quality) : null;
+  return { group, crags };
+}
+
+/** basalt crags and boulders as instanced meshes on steep ground off the runs */
+function buildCrags(scene, src, quality) {
+  const kinds = {};
+  src.traverse(o => { if (o.isMesh) kinds[o.name] = o; });
+  const names = Object.keys(kinds);
+  if (!names.length) return null;
+  const R = rng(4242);
+  const want = { low: 40, medium: 70, high: 95, ultra: 120 }[quality] || 90;
+  const spots = [];
+  const liftNear = (x, z) => PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 22 && z > pk.z0 - 40 && z < pk.z1 + 40);
+  for (let tries = 0; spots.length < want && tries < 20000; tries++) {
+    const x = lerp(AREA.x0 + 60, AREA.x1 - 60, R()), z = lerp(AREA.z0 + 80, AREA.z1 - 200, R());
+    const y = natural(x, z);
+    const e = 3, sl = Math.hypot(natural(x + e, z) - natural(x - e, z), natural(x, z + e) - natural(x, z - e)) / (2 * e);
+    if (sl < 0.55 && !(sl > 0.32 && R() < 0.25)) continue;          // steep ground, a few on gentler slopes
+    if (inTown(x, z) || liftNear(x, z) || (Math.abs(x) < 70 && z < 160)) continue;
+    if (PARKS.some(p => z > p.z0 - 60 && z < p.z1 + 60 && x > p.cx + p.offMin - p.hw - 50 && x < p.cx + p.offMax + p.hw + 50)) continue;
+    const crag = R() < 0.78, sc = crag ? 0.7 + R() * 1.7 : 0.6 + R() * 1.2;
+    const rad = (crag ? 22 : 3) * sc;
+    if (spots.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < (s.rad + rad + 25) ** 2)) continue;
+    spots.push({ x, y, z, sc, rad, k: crag ? names.filter(n => n.startsWith('crag'))[Math.floor(R() * 3)] || names[0] : names.filter(n => n.startsWith('boulder'))[Math.floor(R() * 2)] || names[0], yaw: R() * 6.28 });
+  }
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), n = new THREE.Vector3();
+  const meshes = [];
+  for (const k of names) {
+    const list = spots.filter(s => s.k === k);
+    if (!list.length) continue;
+    const src = kinds[k];
+    const mat = farMaterial(src.material, { env: 0.5, rough: 0.8 });
+    mat.normalScale && mat.normalScale.set(1, 1);
+    const im = new THREE.InstancedMesh(src.geometry, mat, list.length);
+    list.forEach((s, i) => {
+      // lean half way into the slope, sink the base under the snow
+      n.set(natural(s.x - 2, s.z) - natural(s.x + 2, s.z), 4, natural(s.x, s.z - 2) - natural(s.x, s.z + 2)).normalize();
+      q2.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, n);
+      q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.yaw).premultiply(q2.slerp(new THREE.Quaternion(), 0.5));
+      S.set(s.sc * (0.9 + R() * 0.2), s.sc * (0.8 + R() * 0.4), s.sc * (0.9 + R() * 0.2));
+      P.set(s.x, s.y - (s.k.startsWith('crag') ? 3.2 : 0.9) * s.sc, s.z);
+      im.setMatrixAt(i, m.compose(P, q, S));
+      ROCKS.push({ x: s.x, z: s.z, r2: (s.rad * 0.9) ** 2 });
+    });
+    im.castShadow = quality !== 'low'; im.receiveShadow = true;
+    im.computeBoundingSphere();
+    scene.add(im);
+    meshes.push(im);
+  }
+  return { meshes, spots };
+}
+
+/** slow steam from vents on the lava plain in front of the volcano, lit warm on the sun side */
+let STEAM = null;
+function steam() {
+  const g = new THREE.Group();
+  const uni = { uTime: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Color(2.6, 1.9, 1.35) }, uShade: { value: new THREE.Color(0.75, 0.78, 0.95) }, uK: { value: 1 } };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...uni, ...THREE.UniformsLib.fog },
+    vertexShader: `varying vec2 vUv; varying vec3 vW;
+      #include <fog_pars_vertex>
+      void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform float uTime, uK; uniform vec3 uSun, uLit, uShade; varying vec2 vUv; varying vec3 vW;
+      #include <fog_pars_fragment>
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+      float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n(p); p = p * 2.03 + 1.7; a *= 0.5; } return s; }
+      void main(){
+        vec2 uv = vUv; float t = uTime * 0.02;
+        float x = (uv.x - 0.5) * 2.0;
+        float width = mix(0.18, 1.0, pow(uv.y, 0.7));
+        float body = 1.0 - smoothstep(width * 0.55, width, abs(x + sin(uv.y * 3.0 + t * 3.0) * 0.15 * uv.y));
+        float d = fbm(vec2(x * 2.2, uv.y * 3.0 - t * 4.0)) ;
+        float a = body * smoothstep(0.35, 0.75, d) * smoothstep(0.0, 0.08, uv.y) * (1.0 - smoothstep(0.55, 1.0, uv.y)) * uK;
+        float lit = clamp(0.5 + 0.8 * (d - 0.5) + 0.35 * uv.y, 0.0, 1.0);
+        gl_FragColor = vec4(mix(uShade, uLit, lit) * 0.42, a * 0.55);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
+  });
+  // [x, z, width, height] from the v2 level, scaled like the ring
+  for (const [x, z, w, hgt] of [[-338, 6224, 1430, 806], [676, 4924, 780, 442]]) {
+    for (const a of [0, Math.PI / 2]) {
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), mat);
+      pl.position.set(x, hgt / 2 - 30, z); pl.rotation.y = a; pl.renderOrder = 1; pl.frustumCulled = false;
+      g.add(pl);
+    }
+  }
+  STEAM = uni;
+  return g;
+}
+export function updateBackdrop(t, night) { if (STEAM) { STEAM.uTime.value = t; STEAM.uK.value = 1 - night * 0.7; } }
+
 // ------------------------------------------------------------------ trees
 // A conifer built from whorls of branches. Each whorl is an open cone whose rim alternates between
 // branch tips (long, hanging under their snow) and gaps (short, tucked up), so seen from the side the
@@ -273,6 +407,7 @@ export function buildForest(scene, quality, grid) {
     if (liftClear(x, z)) continue;
     if (inTown(x, z)) continue;
     if (Math.abs(x) < 26 && z < 140) continue;
+    if (ROCKS.length && ROCKS.some(k => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r2)) continue;
     const e = 1.2;
     const sl = Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e);
     if (sl > 0.85) continue;

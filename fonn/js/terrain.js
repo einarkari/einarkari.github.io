@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PARKS } from './parks.js?v=12';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=12';
+import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=12';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -531,9 +531,11 @@ function outerGeometry() {
     if (inside) return natural(x, z) - 4;
     const r = Math.hypot(x / 1.1, (z - 1000) / 1.4);
     let h = natural(clamp(x, -2400, 2400), clamp(z, -1500, 3000));
-    h += 900 * smooth(1300, 3400, r) * (0.5 + 0.5 * ridged(x / 900, z / 900, 5));
-    if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 900 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
-    return h;
+    h += 380 * smooth(1300, 2400, r) * (0.5 + 0.5 * ridged(x / 700, z / 700, 5));
+    if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 120 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
+    // v2: past the foothills the ground sinks under the Blender peak ring (world.js), which makes the skyline
+    const rr = Math.hypot(x, z - 1024);
+    return lerp(h, -80, smooth(2050, 2900, rr));
   };
   return gridGeometry(x0, z0, size, step, (x, z) => x > AREA.x0 + 40 && x < AREA.x1 - 40 && z > AREA.z0 + 40 && z < AREA.z1 - 40, 0, far, null);
 }

@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, smooth } from './util.js?v=12';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { RiderBodyV2, recolour } from './rider_rig.js?v=12';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -30,7 +32,7 @@ export const DEFAULT_LOOK = {
 // skis and board with sidewalls, bindings, grips and baskets. Each piece sits in the same local space as the procedural
 // shape it replaces and carries baked ambient occlusion in its vertex colours. If it fails to load, the procedural shapes stay.
 let KIT = null;
-export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=12').then(gl => {
+const kitV1 = new GLTFLoader().loadAsync('models/rider.glb?v=12').then(gl => {
   KIT = {};
   gl.scene.updateMatrixWorld(true);
   for (const node of gl.scene.children) {
@@ -49,6 +51,15 @@ export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=12').then
     if (g) { g.computeBoundingSphere(); KIT[node.name] = g; }
   }
 }).catch(e => { console.warn('rider kit', e); KIT = null; });
+// Fönn v2: the parka and baggy pants as one skinned cloth each (fonn 2.0 Blender export), posed from the same IK joints.
+// Recolour masks: jacket R = chest and sleeve band, G = dark trim, B = crease shading. If it fails, the v1 pieces stay.
+let V2 = null;
+const v2Body = Promise.all([
+  new GLTFLoader().loadAsync('models/rider_v2.glb?v=12'),
+  new THREE.TextureLoader().loadAsync('models/rider_jacket_mask.jpg?v=12'),
+  new THREE.TextureLoader().loadAsync('models/rider_pants_mask.jpg?v=12'),
+]).then(([gl, mj, mp]) => { V2 = { scene: gl.scene, mj, mp }; }).catch(e => { console.warn('rider v2', e); V2 = null; });
+export const kitReady = Promise.all([kitV1, v2Body]);
 /** quantized glTF attributes back to plain floats, so transforms and the custom shaders work on them */
 export function floatGeometry(src) {
   const g = src.clone();
@@ -560,8 +571,25 @@ export class Skier {
     this.parts.gog = [fr, ln, st];
   }
 
+  /** the v2 skinned parka and pants, once per rider */
+  _attachV2() {
+    if (this.v2 || !V2) return;
+    const sc = cloneSkinned(V2.scene);
+    const b = new RiderBodyV2(sc);
+    b.uJ = recolour(b.jacket, V2.mj, { main: '#3f3d3c', band: '#a25229', trim: '#242427' });
+    b.uP = recolour(b.pants, V2.mp, { main: '#212124' });
+    for (const m of [b.jacket, b.pants]) {
+      m.castShadow = this.shadows; m.receiveShadow = false;
+      m.material.envMapIntensity = 0.6;
+      if (m.material.normalScale) m.material.normalScale.set(1, 1);
+    }
+    this.body.add(sc);
+    this.v2 = b;
+  }
+
   setLook(look) {
     this.look = JSON.parse(JSON.stringify(look));
+    this._attachV2();
     const L = this.look, M = this.mats, g = geos();
     M.skin.color.set(L.skin);
     M.jacket.color.set(L.jacket.color);
@@ -607,6 +635,22 @@ export class Skier {
     this.parts.helmet.visible = !beanie;
     this.parts.beanie.visible = beanie;
     this.parts.pom.visible = beanie;
+    // v2 cloth: the parka replaces the 'band' jacket's pieces, the baggy pants replace the leg pieces
+    const v2 = this.v2, vj = !!v2 && big, vp = !!v2 && !slim;
+    this.v2j = vj; this.v2p = vp;
+    if (v2) {
+      v2.jacket.visible = vj; v2.pants.visible = vp;
+      v2.uJ.uMain.value.set(L.jacket.color); v2.uJ.uBand.value.set(L.jacket.color2);
+      v2.uP.uMain.value.set(L.pants.color); v2.uP.uBand.value.set(L.pants.color);
+    }
+    for (const n of ['torso', 'band', 'zip', 'collar', 'hood', 'gaiter']) if (vj) P[n].visible = false;
+    if (!vj) { P.torso.visible = true; P.collar.visible = true; }
+    if (P.extras) for (const m of P.extras) m.visible = !big && !vj;
+    P.pelvis.visible = !vp;
+    for (const s of ['L', 'R']) {
+      for (const n of ['shoulder', 'ua', 'fa', 'cuff']) P[n + s].visible = !vj;
+      for (const n of ['th', 'sh', 'pcuff']) P[n + s].visible = !vp;
+    }
   }
 
   setEnv(env) { this.mats.lens.envMap = env; this.mats.helmet.envMap = env; this.mats.skiTop.envMap = env; this.mats.lens.needsUpdate = true; }
@@ -698,6 +742,7 @@ export class Skier {
     P.collar.position.addScaledVector(up, this.wide ? 0.548 : 0.54);
     P.pelvis.position.copy(hipC).addScaledVector(up, -0.04);
     P.pelvis.quaternion.setFromRotationMatrix(m4);
+    if (this.v2) this.v2.torso(hipC, P.torso.quaternion);
     const chest = hipC.clone().addScaledVector(up, 0.5 + breath);
     const neck = hipC.clone().addScaledVector(up, 0.66 + breath * 0.6);
     // head: stays more upright than the spine so the rider looks ahead
@@ -718,6 +763,7 @@ export class Skier {
       if (sit) foot.set(sx * 0.16, 0.36, 0.36);
       const pole = bd ? new THREE.Vector3(-1, 0, sx * 0.25) : new THREE.Vector3(sx * 0.12, 0, 1);
       Skier.ik(hj, foot, 0.46, 0.44, pole, ikOut);
+      if (this.v2p) this.v2.limb('th', 'sh', s, hj, ikOut.mid, ikOut.end, pole);
       Skier.seg(P['th' + s], hj, ikOut.mid, 0.46);
       Skier.seg(P['sh' + s], ikOut.mid, ikOut.end, 0.43);
       const boot = P['boot' + s];
@@ -772,6 +818,7 @@ export class Skier {
       }
       const elbowPole = foot2 ? new THREE.Vector3(sx * 0.35, -0.3, -1).applyAxisAngle(Y, tw) : bd ? new THREE.Vector3(0.3, -0.7, sx * 0.6) : new THREE.Vector3(sx * 0.8, -0.6, -0.5).applyAxisAngle(Y, tw);
       Skier.ik(sh, hand, 0.29, 0.27, elbowPole, ikOut);
+      if (this.v2j) this.v2.limb('ua', 'fa', s, sh, ikOut.mid, ikOut.end, elbowPole);
       Skier.seg(P['ua' + s], sh, ikOut.mid, 0.29);
       Skier.seg(P['fa' + s], ikOut.mid, ikOut.end, 0.26);
       const handM = P['hand' + s];
