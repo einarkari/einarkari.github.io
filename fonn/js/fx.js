@@ -86,17 +86,42 @@ function dotTexture() {
 }
 
 /** puffs of snow kicked up by the skis */
+// Powder spray, v2 style: most of it fine ice grains that light up orange-gold when you look toward the sun through
+// them, and about one in nine a soft puff of powder cloud (lit warm on the sun side, lilac in shade).
 export class Spray {
-  constructor(scene, n = 900) {
+  constructor(scene, n = 2400) {
     this.n = n;
     this.p = new Float32Array(n * 3); this.v = new Float32Array(n * 3); this.life = new Float32Array(n); this.size = new Float32Array(n);
+    const kind = new Float32Array(n);
+    for (let i = 0; i < n; i++) kind[i] = i % 9 === 0 ? 1 : 0;
+    this.kind = kind;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('kind', new THREE.BufferAttribute(kind, 1));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: dotTexture() }, scale: { value: 600 }, tint: { value: 1 } },
-      vertexShader: `attribute float size; varying float vA; uniform float scale; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * scale / -mv.z; vA = clamp(size*3.0,0.0,1.0); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform sampler2D map; uniform float tint; varying float vA; void main(){ vec4 c = texture2D(map, gl_PointCoord); gl_FragColor = vec4(vec3(0.97,0.98,1.0) * tint, c.a * 0.85 * vA); }`,
+      uniforms: { map: { value: dotTexture() }, scale: { value: 600 }, tint: { value: 1 }, uSun: { value: new THREE.Vector3(0, 0.3, 1).normalize() } },
+      vertexShader: `attribute float size; attribute float kind; varying float vA; varying float vK; varying float vF; uniform float scale; uniform vec3 uSun;
+        void main(){
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vec4 mv = viewMatrix * w;
+          vec3 vd = normalize(w.xyz - cameraPosition);
+          vF = pow(max(dot(vd, normalize(uSun)), 0.0), 4.0);
+          vK = kind;
+          gl_PointSize = size <= 0.0 ? 0.0 : max(kind > 0.5 ? 2.0 : 1.4, size * scale / -mv.z);
+          vA = clamp(size * (kind > 0.5 ? 2.0 : 40.0), 0.0, 1.0);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `uniform sampler2D map; uniform float tint; varying float vA; varying float vK; varying float vF;
+        void main(){
+          float c = texture2D(map, gl_PointCoord).a;
+          vec3 col; float a;
+          if (vK > 0.5) { col = mix(vec3(0.85, 0.82, 0.95), vec3(2.4, 1.8, 1.25), 0.3 + 0.7 * vF); a = c * 0.32 * vA; }
+          else { col = mix(vec3(1.25, 1.27, 1.35), vec3(7.0, 3.9, 1.5) * 0.85, vF); a = c * vA * (0.75 + 0.25 * vF); }
+          gl_FragColor = vec4(col * tint, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
       transparent: true, depthWrite: false,
     });
     this.points = new THREE.Points(g, mat);
@@ -106,23 +131,26 @@ export class Spray {
     this.mat = mat;
   }
   emit(pos, vel, count, spread = 1.5, up = 1.5, size = 0.25) {
-    for (let k = 0; k < count; k++) {
+    for (let k = 0; k < count * 3; k++) {
       const i = this.i; this.i = (this.i + 1) % this.n;
+      const cloud = this.kind[i] > 0.5, sp = cloud ? spread * 0.7 : spread * (0.8 + Math.random() * 0.6);
       this.p[i * 3] = pos.x + (Math.random() - 0.5) * 0.4; this.p[i * 3 + 1] = pos.y + Math.random() * 0.1; this.p[i * 3 + 2] = pos.z + (Math.random() - 0.5) * 0.4;
-      this.v[i * 3] = vel.x + (Math.random() - 0.5) * spread; this.v[i * 3 + 1] = vel.y + Math.random() * up; this.v[i * 3 + 2] = vel.z + (Math.random() - 0.5) * spread;
-      this.life[i] = 0.6 + Math.random() * 0.7;
-      this.size[i] = size * (0.6 + Math.random() * 0.8);
+      this.v[i * 3] = vel.x + (Math.random() - 0.5) * sp; this.v[i * 3 + 1] = vel.y + Math.random() * up * (cloud ? 0.6 : 1.1); this.v[i * 3 + 2] = vel.z + (Math.random() - 0.5) * sp;
+      this.life[i] = cloud ? 0.9 + Math.random() * 0.9 : 0.45 + Math.random() * 0.6;
+      this.size[i] = cloud ? size * (1.3 + Math.random() * 1.2) : 0.02 + Math.random() * 0.035;
     }
   }
   update(dt) {
+    const d = Math.exp(-2.2 * dt), dc = Math.exp(-3.5 * dt);
     for (let i = 0; i < this.n; i++) {
       if (this.life[i] <= 0) { this.size[i] = 0; continue; }
       this.life[i] -= dt;
-      const d = Math.exp(-2.2 * dt);
-      this.v[i * 3] *= d; this.v[i * 3 + 1] = this.v[i * 3 + 1] * d - 6 * dt; this.v[i * 3 + 2] *= d;
+      const cloud = this.kind[i] > 0.5, k = cloud ? dc : d;
+      this.v[i * 3] *= k; this.v[i * 3 + 1] = this.v[i * 3 + 1] * k - (cloud ? 1.2 : 6) * dt; this.v[i * 3 + 2] *= k;
       this.p[i * 3] += this.v[i * 3] * dt; this.p[i * 3 + 1] += this.v[i * 3 + 1] * dt; this.p[i * 3 + 2] += this.v[i * 3 + 2] * dt;
-      this.size[i] = Math.max(0, this.size[i] + dt * 0.25) * (this.life[i] > 0 ? 1 : 0);
-      if (this.life[i] < 0.3) this.size[i] *= 0.92;
+      if (cloud) this.size[i] = Math.max(0, this.size[i] + dt * 0.45);
+      if (this.life[i] <= 0) this.size[i] = 0;
+      else if (this.life[i] < 0.3) this.size[i] *= cloud ? 0.95 : 0.9;
     }
     this.points.geometry.attributes.position.needsUpdate = true;
     this.points.geometry.attributes.size.needsUpdate = true;

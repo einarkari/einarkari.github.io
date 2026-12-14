@@ -1,21 +1,21 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=11';
-import { Atmos } from './atmos.js?v=11';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=11';
-import { treesReady, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=11';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=11';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=11';
-import { PoolGame } from './pool.js?v=11';
-import { Rider } from './rider.js?v=11';
-import { Tracks, Spray, Snowfall } from './fx.js?v=11';
-import { Input } from './input.js?v=11';
-import { Sound } from './audio.js?v=11';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=11';
-import { Account, cleanName } from './account.js?v=11';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=11';
-import { Thumbs } from './thumbs.js?v=11';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=11';
+import { PARKS, SUMMIT } from './parks.js?v=12';
+import { Atmos } from './atmos.js?v=12';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=12';
+import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=12';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=12';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=12';
+import { PoolGame } from './pool.js?v=12';
+import { Rider } from './rider.js?v=12';
+import { Tracks, Spray, Snowfall } from './fx.js?v=12';
+import { Input } from './input.js?v=12';
+import { Sound } from './audio.js?v=12';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=12';
+import { Account, cleanName } from './account.js?v=12';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=12';
+import { Thumbs } from './thumbs.js?v=12';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=12';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -235,7 +235,7 @@ function buildMapRuns(sc) {
 }
 
 // ------------------------------------------------------------------ distance culling (tablets: fewer draw calls)
-let terrain = null, cullT = 0, atmos = null, fences = null, wxT = 0, forest = null, town = null, bar = null, npc = null;
+let terrain = null, backdrop = null, cullT = 0, atmos = null, fences = null, wxT = 0, forest = null, town = null, bar = null, npc = null;
 const PROPS = [];
 const CULL = { low: 260, medium: 420, high: 650, ultra: 1e9 }[quality] || 650;
 function collectProps(roots) {
@@ -267,7 +267,10 @@ async function buildMountain() {
   progress(0.12, 'Shaping the mountain…');
   await frame();
   terrain = await buildTerrain(sc, quality, p => progress(0.12 + p * 0.5, 'Grooming the parks…'));
-  progress(0.64, 'Building kickers and rails…');
+  progress(0.64, 'Raising the peaks…');
+  await frame();
+  backdrop = await buildBackdrop(sc, quality);
+  progress(0.66, 'Building kickers and rails…');
   await frame();
   const before = new Set(sc.children);
   const pk = buildParks(sc);
@@ -284,7 +287,8 @@ async function buildMountain() {
   lifts = PARKS.map(p => new DragLift(p, sc));
   collectProps(sc.children.filter(o => !before.has(o)));
   tracks = new Tracks(sc, { surface: snowY, fade: Math.min(terrain.lodR, 220) });
-  spray = new Spray(sc);
+  spray = new Spray(sc, quality === 'low' ? 1500 : 2400);
+  spray.mat.uniforms.uSun.value = SUN_DIR; // atmos moves the sun; the spray glows when you look toward it
   wsnow = new Snowfall(sc, quality === 'low' ? 900 : isTouch ? 1300 : 2400, 50);
   const ov = params.has('time') || params.has('wx') || params.has('aurora') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined, aurora: params.has('aurora') ? +params.get('aurora') : undefined } : null;
   atmos = new Atmos({ scene: sc, sky, lights, renderer, snow: wsnow, sunDir: SUN_DIR, override: ov });
@@ -325,7 +329,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await Promise.all([texturesReady, kitReady, treesReady]);
+  await Promise.all([texturesReady, kitReady, treesReady, backdropReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -366,6 +370,7 @@ function showMenu(t = tab) {
 }
 function setTab(t) {
   tab = t;
+  $('menu').classList.toggle('home', t === 'home');
   for (const b of document.querySelectorAll('.nav .tab')) b.classList.toggle('on', b.dataset.tab === t);
   for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== t;
   preview = null;
@@ -384,7 +389,7 @@ function refreshTop() {
   $('partyBadge').hidden = !inParty;
   $('partyBadge').textContent = party.players.length;
   $('modeName').textContent = inParty ? 'Party' : 'Solo';
-  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all seven parks, or hang out in town';
+  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all seven parks';
   $('partyCardT').textContent = inParty ? `Party ${party.code}` : 'Ride with friends';
   $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Make a party of up to 10 riders' : 'Sign in to make a party');
 }
@@ -1662,7 +1667,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; } };
+window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1686,6 +1691,7 @@ function loop(now) {
   const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
   if (atmos && outside) {
     atmos.update(W.camera.position, { mapView: state === 'parks' });
+    updateBackdrop(performance.now() / 1000, atmos.night);
     const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
     tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
     if (fences) fences.lamps.color.set(0x8a8f96).lerp(new THREE.Color(0xfff1c8), atmos.night).multiplyScalar(1 + atmos.night * 1.5);

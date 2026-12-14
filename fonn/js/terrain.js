@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=11';
-import { clamp, smooth, fbm, ridged, vnoise } from './util.js?v=11';
+import { PARKS } from './parks.js?v=12';
+import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=12';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -266,7 +266,7 @@ export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array(srgb ? [224, 224, 224, 255] : [128, 128, 255, 255]), 1, 1); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=11'), one('rock', 'tex/rock.jpg?v=11'), one('powder', 'tex/powder.jpg?v=11'), one('snowN', 'tex/powder_n.jpg?v=11', false), one('rockN', 'tex/rock_n.jpg?v=11', false)]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=12'), one('rock', 'tex/rock.jpg?v=12'), one('powder', 'tex/powder.jpg?v=12'), one('snowN', 'tex/powder_n.jpg?v=12', false), one('rockN', 'tex/rock_n.jpg?v=12', false)]);
 })();
 
 const SNOW_MEAN_GLSL = '#define SNOW_MEAN 0.79\n';
@@ -296,7 +296,7 @@ export function makeSnowMaterial(opts = {}) {
           // layered basalt: dark bands following the contours, lighter weathered faces, snow caught on ledges
           float band = fvn(vec2(vWPos.y * 0.45, (vWPos.x + vWPos.z) * 0.02));
           float face = fvn(vWPos.xz * 0.11 + vec2(vWPos.y * 0.05));
-          vec3 rockC = mix(vec3(0.11, 0.105, 0.11), vec3(0.3, 0.285, 0.28), face * 0.7 + band * 0.3);
+          vec3 rockC = mix(vec3(0.075, 0.072, 0.08), vec3(0.2, 0.19, 0.2), face * 0.7 + band * 0.3);
           rockC *= 0.8 + 0.35 * smoothstep(0.35, 0.65, band);
           float ledge = smoothstep(0.58, 0.72, fvn(vec2(vWPos.y * 0.9, (vWPos.x - vWPos.z) * 0.05) + 3.0));
           float far = smoothstep(150.0, 900.0, dist0);
@@ -308,7 +308,8 @@ export function makeSnowMaterial(opts = {}) {
             vec3 tw = pow(abs(nn), vec3(4.0)); tw /= (tw.x + tw.y + tw.z);
             rockT = texture2D(rockTex, vWPos.zy / 16.0).rgb * tw.x + texture2D(rockTex, vWPos.xz / 16.0).rgb * tw.y + texture2D(rockTex, vWPos.xy / 16.0).rgb * tw.z;
           }
-          rockC = mix(rockC, rockT * 1.05, 0.8 * (1.0 - smoothstep(250.0, 900.0, dist0)));
+          rockT = mix(vec3(dot(rockT, vec3(0.333))), rockT, 0.45) * 0.6; // darker, colder basalt
+          rockC = mix(rockC, rockT, 0.8 * (1.0 - smoothstep(250.0, 900.0, dist0)));
           rockC = mix(rockC, snow * 0.92, caught * 0.6);
           // photo snow: corduroy on the groomed runs (lines run down the hill), soft wind texture elsewhere
           float nearS = 1.0 - smoothstep(12.0, 90.0, dist0);
@@ -530,9 +531,11 @@ function outerGeometry() {
     if (inside) return natural(x, z) - 4;
     const r = Math.hypot(x / 1.1, (z - 1000) / 1.4);
     let h = natural(clamp(x, -2400, 2400), clamp(z, -1500, 3000));
-    h += 900 * smooth(1300, 3400, r) * (0.5 + 0.5 * ridged(x / 900, z / 900, 5));
-    if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 900 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
-    return h;
+    h += 380 * smooth(1300, 2400, r) * (0.5 + 0.5 * ridged(x / 700, z / 700, 5));
+    if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 120 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
+    // v2: past the foothills the ground sinks under the Blender peak ring (world.js), which makes the skyline
+    const rr = Math.hypot(x, z - 1024);
+    return lerp(h, -80, smooth(2050, 2900, rr));
   };
   return gridGeometry(x0, z0, size, step, (x, z) => x > AREA.x0 + 40 && x < AREA.x1 - 40 && z > AREA.z0 + 40 && z < AREA.z1 - 40, 0, far, null);
 }

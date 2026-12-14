@@ -3,15 +3,16 @@
 // blending over half a minute: clear, cloudy or snowing. At night the runs are floodlit, and on clear
 // nights the northern lights roll over the sky.
 import * as THREE from 'three';
-import { clamp, lerp, smooth } from './util.js?v=11';
+import { clamp, lerp, smooth } from './util.js?v=12';
+import { Clouds } from './clouds.js?v=12';
 
 const DAY = 1200, WX = 240, BLEND = 30;
 export const WEATHER = {
-  clear: { name: 'Clear', turb: 3.2, ray: 1.4, sun: 1, fog: 0.00017, flakes: 0.06, fogC: '#cad7e4', amb: 1 },
-  cloudy: { name: 'Cloudy', turb: 10, ray: 2.4, sun: 0.42, fog: 0.0006, flakes: 0.25, fogC: '#c4cad3', amb: 0.9 },
-  snow: { name: 'Snowing', turb: 18, ray: 3, sun: 0.22, fog: 0.0021, flakes: 1, fogC: '#d3d8de', amb: 0.85 },
+  clear: { name: 'Clear', turb: 3.2, ray: 1.6, sun: 1, fog: 0.00017, flakes: 0.04, fogC: '#cdd5ea', amb: 1, cover: 0.4 },
+  cloudy: { name: 'Cloudy', turb: 10, ray: 2.4, sun: 0.42, fog: 0.0006, flakes: 0.25, fogC: '#c4cad3', amb: 0.9, cover: 0.78 },
+  snow: { name: 'Snowing', turb: 18, ray: 3, sun: 0.22, fog: 0.0021, flakes: 1, fogC: '#d3d8de', amb: 0.85, cover: 0.97 },
 };
-const KINDS = ['clear', 'clear', 'clear', 'cloudy', 'cloudy', 'snow', 'snow', 'clear'];
+const KINDS = ['clear', 'clear', 'clear', 'cloudy', 'clear', 'snow', 'cloudy', 'clear'];
 const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const wxAt = block => KINDS[Math.floor(hash(block) * KINDS.length)];
 
@@ -36,6 +37,7 @@ export class Atmos {
     scene.add(this.aurora);
     this.auroraK = 0;
     this.floodMats = []; // materials whose uFlood uniform follows the night
+    this.clouds = new Clouds(scene);
   }
 
   _stars() {
@@ -112,7 +114,7 @@ export class Atmos {
     this.kind = wxAt(b);
     const k = smooth(0, BLEND, into);
     const o = {};
-    for (const key of ['turb', 'ray', 'sun', 'fog', 'flakes', 'amb']) o[key] = lerp(before[key], now[key], k);
+    for (const key of ['turb', 'ray', 'sun', 'fog', 'flakes', 'amb', 'cover']) o[key] = lerp(before[key], now[key], k);
     o.fogC = '#' + mixC(before.fogC, now.fogC, k, new THREE.Color()).getHexString();
     o.name = now.name;
     return o;
@@ -129,9 +131,10 @@ export class Atmos {
     const day = smooth(-0.06, 0.18, e), night = 1 - smooth(-0.14, 0.02, e);
     this.day = day; this.night = night;
     const az = Math.PI * (h - 6) / 12; // 0 = east, pi = west
-    const el = Math.max(0.12, e) * 0.95; // keep the light a little above the hills for shadows
+    // a low northern winter sun that stays down-valley, so riders head into warm back light like the v2 look
+    const el = Math.max(0.1, e) * 0.62; // highest about 35 degrees at noon
     const sd = this.sunDir;
-    sd.set(Math.cos(az) * 0.85, 0, 0.55 + Math.sin(az) * 0.3).normalize().multiplyScalar(Math.cos(el)); sd.y = Math.sin(el); sd.normalize();
+    sd.set(Math.cos(az) * 0.5, 0, 0.78 + Math.sin(az) * 0.12).normalize().multiplyScalar(Math.cos(el)); sd.y = Math.sin(el); sd.normalize();
     // the sky shader gets the true sun (below the horizon at night: it goes dark on its own)
     const u = this.sky.material.uniforms;
     u.sunPosition.value.set(sd.x, Math.max(-0.3, e), sd.z).normalize().multiplyScalar(1000);
@@ -140,20 +143,23 @@ export class Atmos {
     this.sky.visible = night < 0.98;
     // sunlight, warmer and weaker near the horizon; a cold moon at night
     const L = this.lights, low = 1 - smooth(0.05, 0.45, e);
-    mixC('#fff0dc', '#ffa060', low * day, L.sun.color);
+    mixC('#fff1df', '#ff9150', low * day, L.sun.color);
     L.sun.color.lerp(_c1.set('#9fb4ff'), night);
-    L.sun.intensity = lerp(2.6 * w.sun * (0.55 + 0.45 * day), 0.35, night);
+    L.sun.intensity = lerp(2.9 * w.sun * (0.55 + 0.45 * day), 0.35, night);
     if (night > 0.5) sd.set(-0.35, 0.75, 0.55).normalize(); // moonlight from high in the south-west
-    L.hemi.intensity = lerp(0.55 * w.amb + (1 - w.sun) * 0.35, 0.16, night);
-    mixC('#bfd6ff', '#33406a', night, L.hemi.color);
+    L.hemi.intensity = lerp(0.5 * w.amb + (1 - w.sun) * 0.38, 0.16, night);
+    // shadows on the snow go blue at midday and lilac at sunset, like the v2 look
+    mixC('#b4c8ff', '#b2a6f0', low * day * w.sun, L.hemi.color);
+    L.hemi.color.lerp(_c2.set('#33406a'), night);
     mixC('#f4f1ea', '#1a2034', night, L.hemi.groundColor);
     this.scene.environmentIntensity = lerp(0.55, 0.06, night);
     // fog: weather sets how thick, the hour sets its colour
-    const fc = mixC(w.fogC, '#e7b79c', low * day * (this.kind === 'clear' ? 0.8 : 0.35), _c1);
+    const fc = mixC(w.fogC, '#ebbcb4', low * day * (this.kind === 'clear' ? 0.85 : 0.35), _c1);
     fc.lerp(_c2.set('#0d1322'), night);
     this.scene.fog.color.copy(fc);
     if (!mapView) this.scene.fog.density = lerp(w.fog, Math.max(w.fog, 0.0005), night);
     this.renderer.toneMappingExposure = (mapView ? 0.78 : this.baseExposure) * lerp(1, 1.25, night);
+    this.clouds.update(cam, sd, L.sun.color, { cover: w.cover, low: low * day, night });
     // falling snow and stars
     if (this.snow) { this.snow.setAmount(w.flakes); this.snow.mat.color.setScalar(lerp(1, 0.6, night)); }
     this.stars.material.opacity = night * (1 - smooth(0.2, 0.9, w.flakes));
