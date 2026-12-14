@@ -4,10 +4,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PARKS } from './parks.js?v=11';
-import { floatGeometry } from './skier.js?v=11';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=11';
-import { rng, clamp, smooth, lerp } from './util.js?v=11';
+import { PARKS } from './parks.js?v=12';
+import { floatGeometry } from './skier.js?v=12';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=12';
+import { rng, clamp, smooth, lerp } from './util.js?v=12';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -219,8 +219,8 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 // with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
 const NEAR = { geos: null, mat: null };
 export const treesReady = Promise.all([
-  new GLTFLoader().loadAsync('models/trees.glb?v=11'),
-  new THREE.TextureLoader().loadAsync('tex/branches.png?v=11'),
+  new GLTFLoader().loadAsync('models/trees.glb?v=12'),
+  new THREE.TextureLoader().loadAsync('tex/branches.png?v=12'),
 ]).then(([gl, tex]) => {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
@@ -362,7 +362,7 @@ export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat
   return t;
 }
 export function woodTexture(base = '#5a3b28') {
-  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=11', { tint: base });
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=12', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -476,7 +476,7 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=11', { srgb: false }), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=12', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];

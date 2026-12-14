@@ -1,21 +1,21 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=11';
-import { Atmos } from './atmos.js?v=11';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=11';
-import { treesReady, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=11';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=11';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=11';
-import { PoolGame } from './pool.js?v=11';
-import { Rider } from './rider.js?v=11';
-import { Tracks, Spray, Snowfall } from './fx.js?v=11';
-import { Input } from './input.js?v=11';
-import { Sound } from './audio.js?v=11';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=11';
-import { Account, cleanName } from './account.js?v=11';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=11';
-import { Thumbs } from './thumbs.js?v=11';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=11';
+import { PARKS, SUMMIT } from './parks.js?v=12';
+import { Atmos } from './atmos.js?v=12';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=12';
+import { treesReady, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=12';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=12';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=12';
+import { PoolGame } from './pool.js?v=12';
+import { Rider } from './rider.js?v=12';
+import { Tracks, Spray, Snowfall } from './fx.js?v=12';
+import { Input } from './input.js?v=12';
+import { Sound } from './audio.js?v=12';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=12';
+import { Account, cleanName } from './account.js?v=12';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=12';
+import { Thumbs } from './thumbs.js?v=12';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=12';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);

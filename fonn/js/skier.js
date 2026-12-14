@@ -2,7 +2,7 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp, smooth } from './util.js?v=11';
+import { clamp, lerp, damp, smooth } from './util.js?v=12';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -30,7 +30,7 @@ export const DEFAULT_LOOK = {
 // skis and board with sidewalls, bindings, grips and baskets. Each piece sits in the same local space as the procedural
 // shape it replaces and carries baked ambient occlusion in its vertex colours. If it fails to load, the procedural shapes stay.
 let KIT = null;
-export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=11').then(gl => {
+export const kitReady = new GLTFLoader().loadAsync('models/rider.glb?v=12').then(gl => {
   KIT = {};
   gl.scene.updateMatrixWorld(true);
   for (const node of gl.scene.children) {
@@ -345,7 +345,7 @@ function fabrics() {
       return tw * 0.06 + Math.pow(fold, 1.4) * 3.0;
     }, 3.0, 2, 2),
     // the Higgsfield ripstop photo as a fine weave (the folds themselves are modelled in Blender)
-    photoNylon: (() => { const t = new THREE.TextureLoader().load('tex/nylon_n.jpg?v=11'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 4; return t; })(),
+    photoNylon: (() => { const t = new THREE.TextureLoader().load('tex/nylon_n.jpg?v=12'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 4; return t; })(),
     knit: normalTex(128, (u, v) => Math.abs(Math.sin(u * 40 * Math.PI)) * 0.35 + Math.abs(Math.sin(v * 40 * Math.PI)) * 0.2, 2.0, 3, 3),
   };
   return FAB;

@@ -5,10 +5,10 @@
 // town costs a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=11';
-import { height, centerX } from './terrain.js?v=11';
-import { chaletGeometry, woodTexture, photoTexture, nearTree, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=11';
-import { rng, clamp, lerp } from './util.js?v=11';
+import { PARKS } from './parks.js?v=12';
+import { height, centerX } from './terrain.js?v=12';
+import { chaletGeometry, woodTexture, photoTexture, nearTree, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=12';
+import { rng, clamp, lerp } from './util.js?v=12';
 
 export const STREET = { x0: 150, x1: 505, z: 2078, half: 7 };
 export const BOUNDS = { x0: 132, x1: 528, z0: 2034, z1: 2132 };
@@ -156,7 +156,7 @@ export function buildTown(scene, grid) {
     obstacles.push({ x0: x - 1, x1: x + 1, z0: z - 0.35, z1: z + 0.35 });
   }
   const mats = {
-    tin: new THREE.MeshStandardMaterial({ map: photoTexture('tex/iron.jpg?v=11', { repeat: [2.9, 0.75] }), normalMap: photoTexture('tex/iron_n.jpg?v=11', { srgb: false, repeat: [2.9, 0.75] }), vertexColors: true, roughness: 0.55, metalness: 0.15 }),
+    tin: new THREE.MeshStandardMaterial({ map: photoTexture('tex/iron.jpg?v=12', { repeat: [2.9, 0.75] }), normalMap: photoTexture('tex/iron_n.jpg?v=12', { srgb: false, repeat: [2.9, 0.75] }), vertexColors: true, roughness: 0.55, metalness: 0.15 }),
     roof: new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     win: new THREE.MeshStandardMaterial({ color: 0x1c232c, emissive: 0xffa24a, emissiveIntensity: 0.12, roughness: 0.12, metalness: 0.4 }),
     frame: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
@@ -164,7 +164,7 @@ export function buildTown(scene, grid) {
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 }),
     sign: new THREE.MeshStandardMaterial({ map: signAtlas(), roughness: 0.6, emissive: 0xffffff, emissiveIntensity: 0.0 }),
-    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=11', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=11', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
+    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=12', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=12', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   mats.sign.emissiveMap = mats.sign.map;
   mats.street.userData.noShadow = true;

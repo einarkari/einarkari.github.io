@@ -214,8 +214,9 @@ body.inpool #touch { display: none !important; }
 #hud .score .caps { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 #hud .menu { pointer-events: auto; position: absolute; right: calc(20px + var(--sr)); top: calc(92px + var(--st)); }
 .trick { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; pointer-events: none; }
-.trick .n { font-family: var(--display); font-size: clamp(28px, 4.5vw, 50px); text-transform: uppercase; text-shadow: 0 4px 0 rgba(0,0,0,0.35), 0 0 30px rgba(0,0,0,0.25); white-space: nowrap; }
-.trick .p { font-family: var(--display); font-size: 26px; color: var(--gold); text-shadow: 0 3px 0 rgba(0,0,0,0.35); }
+.trick .n { display: flex; align-items: center; justify-content: center; gap: 14px; font-family: var(--body); font-weight: 500; font-size: clamp(18px, 2.4vw, 26px); letter-spacing: 0.01em; text-shadow: 0 1px 8px rgba(0,0,0,0.45); white-space: nowrap; }
+.trick .n::before, .trick .n::after { content: ""; width: clamp(28px, 4vw, 48px); height: 1.5px; background: rgba(255,255,255,0.85); box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+.trick .p { font-family: var(--body); font-weight: 700; font-size: clamp(22px, 2.8vw, 30px); color: var(--gold); text-shadow: 0 2px 10px rgba(0,0,0,0.35); margin-top: 2px; }
 .trick .c { font-weight: 700; letter-spacing: .18em; text-transform: uppercase; font-size: 14px; text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
 .trick.pop { animation: pop .35s cubic-bezier(.2,1.6,.4,1); }
 @keyframes pop { from { transform: translateX(-50%) scale(.6) rotate(-4deg); opacity: 0; } to { transform: translateX(-50%) scale(1) rotate(0); opacity: 1; } }
@@ -484,6 +485,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=11"></script>
+<script type="module" src="js/main.js?v=12"></script>
 </body>
 </html>
