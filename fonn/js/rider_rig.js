@@ -21,6 +21,19 @@ export function limbQ(dir, hinge, out = new THREE.Quaternion()) {
   return out.setFromRotationMatrix(M.makeBasis(X, Y, Z));
 }
 
+/** pull the top of the pants in under the jacket's hem, so they do not poke through when the rider stands straight (once per geometry) */
+function tuck(pants, jacket) {
+  if (pants.userData.tucked) return;
+  pants.userData.tucked = true;
+  jacket.computeBoundingBox();
+  const hem = jacket.boundingBox.min.y, p = pants.attributes.position, n = pants.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const t = Math.min(1, Math.max(0, (p.getY(i) - hem) / 0.07)), d = 0.045 * t * t * (3 - 2 * t);
+    if (d) p.setXYZ(i, p.getX(i) - n.getX(i) * d, p.getY(i), p.getZ(i) - n.getZ(i) * d);
+  }
+  p.needsUpdate = true;
+}
+
 export class RiderBodyV2 {
   constructor(scene) {
     this.root = scene;
@@ -31,6 +44,7 @@ export class RiderBodyV2 {
       if (o.isSkinnedMesh) { o.frustumCulled = false; o.castShadow = true; this[o.name] = o; }   // this.jacket, this.pants
       if (o.isBone) this.bones[o.name] = { bone: o, rest: inv.clone().multiply(o.matrixWorld) };
     });
+    tuck(this.pants.geometry, this.jacket.geometry);
     // bind pose, the numbers in build_rider2.py: arms 40 degrees out from the body, legs 8
     const v = (x, y, z) => new THREE.Vector3(x, y, z), bind = { torso: [v(0, 0.98, 0), new THREE.Quaternion()] };
     for (const [S, s] of [['L', 1], ['R', -1]]) {
