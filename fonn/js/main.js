@@ -1,21 +1,22 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=12';
-import { Atmos } from './atmos.js?v=12';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=12';
-import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=12';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=12';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN } from './town.js?v=12';
-import { PoolGame } from './pool.js?v=12';
-import { Rider } from './rider.js?v=12';
-import { Tracks, Spray, Snowfall } from './fx.js?v=12';
-import { Input } from './input.js?v=12';
-import { Sound } from './audio.js?v=12';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=12';
-import { Account, cleanName } from './account.js?v=12';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=12';
-import { Thumbs } from './thumbs.js?v=12';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=12';
+import { PARKS, SUMMIT } from './parks.js?v=13';
+import { Atmos } from './atmos.js?v=13';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=13';
+import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=13';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=13';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=13';
+import { Life } from './life.js?v=13';
+import { PoolGame } from './pool.js?v=13';
+import { Rider } from './rider.js?v=13';
+import { Tracks, Spray, Snowfall } from './fx.js?v=13';
+import { Input } from './input.js?v=13';
+import { Sound } from './audio.js?v=13';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=13';
+import { Account, cleanName } from './account.js?v=13';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=13';
+import { Thumbs } from './thumbs.js?v=13';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=13';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -67,7 +68,7 @@ let paused = false;
 
 // ------------------------------------------------------------------ loading screen
 const TIPS = [
-  'Hold Space to load up, let go at the lip to pop.',
+  'Hold Space to load your pop: the longer you hold, the higher you go. Full after 3 seconds.',
   'A and D spin you in the air. W and S flip you.',
   'Hold J, K, L or I in the air to grab your skis.',
   'Land a few tricks in a row for a combo multiplier.',
@@ -203,7 +204,7 @@ function buildLodge() {
 
 // ------------------------------------------------------------------ the mountain
 const trees = new TreeGrid();
-let lifts = [];
+let lifts = [], life = null;
 let rails = [];
 let lights = null;
 let me = null, rider = null, tracks = null, spray = null, wsnow = null;
@@ -273,7 +274,7 @@ async function buildMountain() {
   progress(0.66, 'Building kickers and rails…');
   await frame();
   const before = new Set(sc.children);
-  const pk = buildParks(sc);
+  const pk = buildParks(sc, trees);
   fences = buildFences(sc);
   rails = pk.rails;
   progress(0.72, 'Planting the forest…');
@@ -286,6 +287,7 @@ async function buildMountain() {
   bar = buildBar(sc);
   lifts = PARKS.map(p => new DragLift(p, sc));
   collectProps(sc.children.filter(o => !before.has(o)));
+  life = new Life(sc, { lifts, street: STREET, quality }); // after collectProps: the crowd moves, so it is never distance-culled
   tracks = new Tracks(sc, { surface: snowY, fade: Math.min(terrain.lodR, 220) });
   spray = new Spray(sc, quality === 'low' ? 1500 : 2400);
   spray.mat.uniforms.uSun.value = SUN_DIR; // atmos moves the sun; the spray glows when you look toward it
@@ -407,6 +409,7 @@ function renderHome() {
 
 $('rideBtn').onclick = () => { sound.click(); showParks(); };
 $('partyCard').onclick = () => { sound.click(); openParty(); };
+$('lockerCard').onclick = () => { sound.click(); setTab('locker'); };
 $('partyBtn').onclick = () => { sound.click(); if (!$('drawer').hidden) closeDrawer(); else openParty(); };
 $('settingsBtn').onclick = () => { sound.click(); openSettings(); };
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => { sound.click(); ({ howto: openHowTo, settings: openSettings, credits: openCredits })[b.dataset.open](); };
@@ -533,14 +536,14 @@ function openHowTo() {
       ${k('A D', 'Turn on the snow · spin in the air')}
       ${k('W', 'Tuck for speed · front flip in the air')}
       ${k('S', 'Dig in and slow down · back flip in the air')}
-      ${k('SPACE', 'Hold to load up, let go to pop')}
+      ${k('SPACE', 'Hold to load up (the meter fills in 3 s), let go to pop')}
       ${k('J K L I', 'Grabs: Mute, Safety, Japan, Tail (Shift = Safety)')}
       ${k('E', 'Ride the drag lift')}
       ${k('F', 'Skip the lift ride')}
       ${k('R', 'Back to the top of the park')}
       ${k('ESC', 'Menu')}
     </div>
-    <p>Land with your skis pointing down the hill (forwards or switch) and your feet under you. Link tricks within three seconds for a combo. Slide rails by popping onto them; turn sideways for a boardslide. On a phone: stick on the left, Jump and Grab on the right.</p>
+    <p>Land with your skis pointing down the hill (forwards or switch) and your feet under you. Link tricks within three seconds for a combo. Slide rails by popping onto them; turn sideways for a boardslide. In Bærinn, hit the snow kickers onto the chalets and ride the roof ridge. On a phone: stick on the left, Jump and Grab on the right.</p>
     <button class="btn" onclick="document.getElementById('modal').hidden=true">Got it</button>`);
 }
 function openCredits() {
@@ -1183,7 +1186,8 @@ function placeChase(snap = false, dt = 0.016) {
   if (rider.state === 'crash') yaw = chaseYaw;
   if (snap) chaseYaw = yaw;
   else chaseYaw += wrapPi(yaw - chaseYaw) * (1 - Math.exp(-(rider.state === 'air' ? 2.2 : 4) * dt));
-  const dist = 3.9 * S.cam + Math.min(1.8, sp * 0.045), hgt = 1.6 * S.cam + Math.min(0.7, sp * 0.015);
+  // close behind the rider so they fill a good part of the screen (Settings > Camera scales it)
+  const dist = 2.9 * S.cam + Math.min(1.2, sp * 0.03), hgt = 1.25 * S.cam + Math.min(0.5, sp * 0.012);
   _cv.set(rider.pos.x - Math.sin(chaseYaw) * dist, rider.pos.y + hgt, rider.pos.z - Math.cos(chaseYaw) * dist);
   // on the lift, sit off to the park side so the towers don't sweep through the view
   if (rider.state === 'lift' && rider.lift) { _cv.x -= rider.lift.L.side * 3.2; _cv.y += 0.8; }
@@ -1192,9 +1196,9 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) W.camera.position.copy(_cv); else W.camera.position.lerp(_cv, 1 - Math.exp(-7 * dt));
   const cg = height(W.camera.position.x, W.camera.position.z) + 0.8;
   if (W.camera.position.y < cg) W.camera.position.y = cg;
-  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 2.2, rider.pos.y + 0.95, rider.pos.z + Math.cos(chaseYaw) * 2.2);
+  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 0.9, rider.pos.z + Math.cos(chaseYaw) * 1.7);
   W.camera.lookAt(_ct);
-  const fov = 60 + Math.min(14, sp * 0.45);
+  const fov = 56 + Math.min(10, sp * 0.35);
   W.camera.fov = damp(W.camera.fov, fov, 3, dt || 0.016);
   W.camera.updateProjectionMatrix();
 }
@@ -1235,6 +1239,7 @@ function ride(dt) {
   const sp = rider.speed;
   const kmh = sp * 3.6;
   $('hudSpeed').textContent = `${Math.round(kmh)} km/h`;
+  updateHold();
   $('hudAlt').textContent = `${fmtInt(rider.pos.y + 420)} m`;
   if (kmh > 90 && performance.now() - lastSpeedEvent > 5000) { lastSpeedEvent = performance.now(); challengeEvent({ type: 'speed', kmh }); }
   career.data.stats.topSpeed = Math.max(career.data.stats.topSpeed, sp);
@@ -1266,6 +1271,22 @@ function ride(dt) {
   sendState(dt);
   mapT += dt; if (mapT > 1 / 12) { mapT = 0; drawMinimap(); } // canvas 2D is costly on tablets; 12 Hz is plenty
   if (Math.random() < dt * 0.5) { career.data.stats.distance = (career.data.stats.distance || 0); }
+}
+// the jump meter: shows once jump has been held a moment, fills over CHARGE_T seconds and says MAX when full
+let holdShown = false, holdC = -1;
+const tjumpEl = document.querySelector('#touch .tjump');
+function updateHold() {
+  const c = rider.state === 'crash' || rider.state === 'lift' ? 0 : rider.charge;
+  const show = c > 0.02 && rider.holdT > 0.12;
+  if (show !== holdShown) { $('hold').hidden = !show; holdShown = show; }
+  const q = Math.round(c * 100) / 100;
+  if (q === holdC) return;
+  holdC = q;
+  const max = q >= 1;
+  $('holdBar').style.transform = `scaleX(${q})`;
+  $('hold').classList.toggle('max', max);
+  $('holdL').textContent = max ? 'Max' : 'Hold';
+  if (tjumpEl) { tjumpEl.style.setProperty('--c', q); tjumpEl.classList.toggle('max', max); }
 }
 let lastDist = 0;
 setInterval(() => {
@@ -1397,7 +1418,7 @@ function townCam(snap = false, dt = 0.016) {
   const inBar = place === 'bar';
   if (snap) townYaw = walker.heading;
   else townYaw += wrapPi(walker.heading - townYaw) * (1 - Math.exp(-(walker.speed < -0.1 ? 0.6 : 3.2) * dt));
-  const dist = inBar ? 2.6 : 4.3, hgt = inBar ? 1.7 : 2.05;
+  const dist = inBar ? 2.6 : 3.4, hgt = inBar ? 1.7 : 1.85;
   const head = _tc.set(walker.pos.x, walker.pos.y + 1.5, walker.pos.z);
   _cv.set(walker.pos.x - Math.sin(townYaw) * dist, walker.pos.y + hgt, walker.pos.z - Math.cos(townYaw) * dist);
   if (inBar) {
@@ -1418,7 +1439,7 @@ function useSpot(s) {
   sound.click();
   if (s.kind === 'bar') enterBar();
   else if (s.kind === 'exit') exitBar();
-  else if (s.kind === 'shop') { townReturn = { x: s.x, z: s.z + 0.6, heading: 0 }; const back = townReturn; showMenu('shop'); townReturn = back; $('townBack').hidden = false; }
+  else if (s.kind === 'shop' || s.kind === 'locker') { townReturn = { x: s.x, z: s.z + 0.6, heading: 0 }; const back = townReturn; showMenu(s.kind); townReturn = back; $('townBack').hidden = false; }
   else if (s.kind === 'kiosk') showParks();
   else if (s.kind === 'stool') { walker.sitting = s.stool; walker.pos.set(s.stool.x, 0, s.stool.z); walker.heading = s.stool.heading; }
   else if (s.kind === 'pool') openPoolMenu(s);
@@ -1578,6 +1599,9 @@ function bakeMinimap() {
       if (f.type === 'kick') {
         g.fillStyle = '#ffffff'; g.fillRect(X(cx + f.d - f.W / 2), Z(p.z0 + f.s), f.W / MAPPX, f.L / MAPPX);
         g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(X(cx + f.d - f.Wd / 2), Z(p.z0 + f.s + f.L + f.gap), f.Wd / MAPPX, f.landLen / MAPPX);
+      } else if (f.type === 'chalet') {
+        g.fillStyle = '#ffffff'; g.fillRect(X(cx + f.d - f.W / 2), Z(p.z0 + f.s), f.W / MAPPX, f.L / MAPPX);
+        g.fillStyle = '#6b4a30'; g.fillRect(X(cx + f.d - f.w / 2), Z(p.z0 + f.hs), f.w / MAPPX, f.len / MAPPX);
       } else {
         g.strokeStyle = '#20242e'; g.lineWidth = 2.2;
         g.beginPath(); g.moveTo(X(cx + f.d), Z(p.z0 + f.s)); g.lineTo(X(cx + f.d), Z(p.z0 + f.s + f.len)); g.stroke();
@@ -1667,7 +1691,8 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
+window.__fonn = { get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
+let homeBg = false;
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1675,7 +1700,10 @@ function loop(now) {
   fpsT += dt; if (fpsT > 1) { fpsN = Math.round(fpsN * 0 + 1 / dt); fpsT = 0; }
   if (state === 'loading') return;
   dynRes(dt);
+  const hb = state === 'menu' && tab === 'home';
+  if (hb !== homeBg) { homeBg = hb; document.body.classList.toggle('homebg', hb); }
   if (state === 'menu') {
+    if (homeBg) return; // the key art is a picture: no need to draw the lodge behind it
     L.t += dt;
     L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });
     L.sk.update(dt);
@@ -1687,6 +1715,7 @@ function loop(now) {
     return;
   }
   for (const l of lifts) l.update(dt);
+  if (life && !(state === 'town' && place === 'bar')) life.update(dt, state === 'town' ? walker.pos : rider && rider.pos);
   spray.update(dt);
   const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
   if (atmos && outside) {

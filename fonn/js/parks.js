@@ -5,6 +5,11 @@
 
 const kick = (s, d, L, theta, W, gap, rel = 15) => ({ type: 'kick', s, d, L, theta, W, gap, rel });
 const rail = (s, d, len, h, kind = 'rail', ramp = 3) => ({ type: kind, s, d, len, h, ramp });
+// a chalet standing in the run: a snow kicker drifted up against its uphill gable throws you onto the roof, where the
+// ridge slides like a rail; a snow drift below the far gable is the landing. With a gap there is open air between the
+// lip and the house (come up short and you hit the wall). The house is level, so it shows more wall downhill.
+// w = width across the run, len = length down it, he0 = eaves above the snow at the uphill end, rise = eaves to ridge.
+const chalet = (s, d, o = {}) => ({ type: 'chalet', s, d, theta: 22, w: 8, len: 12, he0: 0.7, rise: 1.3, gap: 0, rel: 20, ...o });
 
 export const PARKS = [
   {
@@ -66,18 +71,18 @@ export const PARKS = [
   {
     id: 'town', name: 'Bærinn', sub: 'Town Park', cx: 430, windK: 0.45, z0: 1420, z1: 2030, hw: 26, lift: 46,
     level: 'Intermediate', color: '#ffd166',
-    blurb: 'Comes down through the edge of town, past the houses, and finishes in the main street. Rails, boxes and jumps all the way down, two or three lines side by side.',
+    blurb: 'Down through the middle of town between the wooden chalets, to the main street. Rails, boxes and jumps all the way, and snow kickers onto four chalets: land on the roof and slide the ridge.',
     feats: [
       rail(34, -9, 12, 0.45, 'box'), rail(36, 9, 14, 0.7),
       kick(70, -7, 6, 27, 6, 9, 15), kick(72, 7, 7, 28, 6, 11, 15),
       rail(124, -10, 16, 0.8), rail(127, 0, 12, 0.5, 'box'), rail(130, 10, 14, 0.6),
-      kick(172, 0, 8, 30, 7, 14, 14),
+      chalet(172, 0),
       rail(232, -9, 18, 0.9), rail(236, 8, 12, 0.4, 'box'),
       kick(272, -7, 7, 28, 6, 11, 15), kick(274, 7, 6, 27, 5, 9, 15),
       rail(326, -10, 14, 0.6, 'box'), rail(328, 0, 20, 1.0), rail(331, 10, 12, 0.6),
-      kick(370, 0, 9, 31, 8, 16, 14),
+      chalet(364, 0, { gap: 4, w: 9 }),
       rail(432, -8, 14, 0.7), rail(434, 8, 16, 0.5, 'box'),
-      kick(468, -7, 7, 28, 6, 11, 15), kick(470, 7, 6, 27, 5, 9, 15),
+      chalet(462, -8, { w: 7, len: 10 }), chalet(466, 8, { w: 7, len: 10, rise: 1.1 }),
       rail(526, 0, 18, 0.6, 'box'),
     ],
   },

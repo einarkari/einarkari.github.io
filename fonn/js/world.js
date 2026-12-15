@@ -4,10 +4,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PARKS } from './parks.js?v=12';
-import { floatGeometry } from './skier.js?v=12';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan } from './terrain.js?v=12';
-import { rng, clamp, smooth, lerp } from './util.js?v=12';
+import { PARKS } from './parks.js?v=13';
+import { floatGeometry } from './skier.js?v=13';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T } from './terrain.js?v=13';
+import { rng, clamp, smooth, lerp } from './util.js?v=13';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -64,7 +64,7 @@ export function makeLights(scene, quality) {
 export const RING = { s: 1.3, x: 0, y: 330, z: 1024 };
 export const VOLCANO = { x: -2730, y: -40, z: 7784, s: 1.3, rot: 20 * Math.PI / 180 };
 export const ROCKS = []; // { x, z, r2 }: the forest keeps clear of the crags
-const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=12`).catch(e => { console.warn(n, e); return null; });
+const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=13`).catch(e => { console.warn(n, e); return null; });
 export const backdropReady = Promise.all([glb('peaks'), glb('volcano'), glb('basalt')]);
 
 function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
@@ -353,8 +353,8 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 // with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
 const NEAR = { geos: null, mat: null };
 export const treesReady = Promise.all([
-  new GLTFLoader().loadAsync('models/trees.glb?v=12'),
-  new THREE.TextureLoader().loadAsync('tex/branches.png?v=12'),
+  new GLTFLoader().loadAsync('models/trees.glb?v=13'),
+  new THREE.TextureLoader().loadAsync('tex/branches.png?v=13'),
 ]).then(([gl, tex]) => {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
@@ -403,7 +403,7 @@ export function buildForest(scene, quality, grid) {
     const clump = Math.sin(x * 0.013 + Math.sin(z * 0.011) * 2) * Math.cos(z * 0.009 - x * 0.004);
     if (r() < alt * 0.97 || clump < -0.35 + alt * 0.4) continue;
     const pa = parkAt(x, z);
-    if (pa && Math.abs(pa.d) < pa.p.hw + 14) continue;
+    if (pa && Math.abs(pa.d) < pa.p.hw + (pa.p.id === 'town' && pa.s > 110 ? 26 : 14)) continue; // the town run has houses down both sides
     if (liftClear(x, z)) continue;
     if (inTown(x, z)) continue;
     if (Math.abs(x) < 26 && z < 140) continue;
@@ -497,7 +497,7 @@ export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat
   return t;
 }
 export function woodTexture(base = '#5a3b28') {
-  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=12', { tint: base });
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=13', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -611,38 +611,189 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=12', { srgb: false }), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=13', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];
 }
 
+// ------------------------------------------------------------------ Swiss chalets
+// Brown timber chalets the Alpine way: a whitewashed masonry ground floor, dark weathered planks above (cantilevered a
+// little), a wide low gable roof with deep eaves under a thick blanket of snow, white-framed windows with painted
+// shutters, and a plank balcony across the front gable. Parts go into a Batch by material, so a whole street is four
+// draw calls: timber (planks, eaves, purlins, balconies, doors), paint (plaster, frames, shutters, chimneys; vertex
+// colours), snow (the roof) and glass. Ridge along local z, front gable facing +z, base at local y = 0.
+const PLANK = 2.6; // metres per repeat of the plank texture
+let SWISS = null;
+export function swissMats() {
+  if (SWISS) return SWISS;
+  SWISS = {
+    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=13'), normalMap: photoTexture('tex/wood_n.jpg?v=13', { srgb: false }), vertexColors: true, roughness: 0.86 }),
+    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
+    snow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x141a22, emissive: 0xffa24a, emissiveIntensity: 0.03, roughness: 0.08, metalness: 0.3 }),
+  };
+  return SWISS;
+}
+/** a box from y0 up, UVs in metres so the planks run level and keep their size on every face */
+function plankBox(w, h, d, x = 0, y0 = 0, z = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const f = (i / 4) | 0; // px nx py ny pz nz
+    const su = f < 2 ? d : w, sv = f < 2 ? h : f < 4 ? d : h;
+    uv.setXY(i, uv.getX(i) * su / PLANK, (uv.getY(i) * sv + (f < 2 || f > 3 ? y0 : 0)) / PLANK);
+  }
+  g.translate(x, y0 + h / 2, z);
+  return g;
+}
+const quad = (w, h, x, y, z, ry = 0) => { const g = new THREE.PlaneGeometry(w, h); if (ry) g.rotateY(ry); g.translate(x, y, z); return g; };
+const SHUTTERS = ['#3b5a44', '#7a2f25', '#efe9de', '#5a3a26', '#2f4a5e'];
+const TONES = ['#ffffff', '#ffe9d2', '#f3d6b8', '#e6d2bd'];
+
+/**
+ * add one chalet to a Batch.
+ * o: { x, y, z, ry, w (gable width), d (depth along the ridge), he (eaves above y), rise (eaves to ridge), plinth (masonry
+ *      storey height, 0 for none), balconies, door, chimney, tone, shutter, plaster, ground(lz) = local snow height at
+ *      local z (windows under it are left out), sink (how far the walls go into the ground), seed }
+ * The top of the roof snow is he + ROOF_T + rise * (1 - |x| / (w / 2)) above y (terrain.js uses the same for physics).
+ */
+export function swissChalet(B, o) {
+  const r = rng(o.seed || 1);
+  const w = o.w, d = o.d, he = o.he, hw = w / 2;
+  const rise = o.rise ?? Math.min(2.6, w * 0.19);
+  const plinth = Math.min(o.plinth ?? 2.5, he - 0.9);
+  const sink = o.sink ?? 1.6, ov = o.ov ?? 1.15, ovf = o.ovf ?? 1.35;
+  const tone = o.tone || TONES[(r() * TONES.length) | 0];
+  const shutter = o.shutter || SHUTTERS[(r() * SHUTTERS.length) | 0];
+  const plaster = o.plaster || (r() < 0.75 ? '#ebe6dc' : '#d9d2c4');
+  const gl = (x, z) => (o.ground ? o.ground(x, z) : 0);
+  const M = new THREE.Matrix4().compose(new THREE.Vector3(o.x, o.y, o.z), new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, o.ry || 0), new THREE.Vector3(1, 1, 1));
+  const add = (key, g, color) => B.add(key, g, M, color);
+  const cant = plinth > 0 ? 0.09 : 0; // the timber storeys stand out a little over the masonry
+  // walls
+  if (plinth > 0) add('paint', plankBox(w, plinth + sink, d, 0, -sink, 0), plaster);
+  const t0 = plinth > 0 ? plinth : -sink;
+  add('timber', plankBox(w + 2 * cant, he - t0, d + 2 * cant, 0, t0, 0), tone);
+  // gable triangles up to the underside of the roof
+  const gz = d / 2 + cant, gt = he + 0.07 + rise;
+  const tri = new THREE.BufferGeometry();
+  const P = [-hw - cant, he, gz, hw + cant, he, gz, 0, gt, gz, hw + cant, he, -gz, -hw - cant, he, -gz, 0, gt, -gz];
+  tri.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  tri.setAttribute('uv', new THREE.Float32BufferAttribute(P.flatMap((v, i) => (i % 3 === 0 ? [v / PLANK] : i % 3 === 1 ? [v / PLANK] : [])), 2));
+  tri.computeVertexNormals();
+  add('timber', tri, tone);
+  // roof: a plank slab, a thick layer of snow on it, a rounded snow ridge and snow lips along the eaves
+  const p = rise / hw, ang = Math.atan(p), L = (hw + ov) * Math.sqrt(1 + p * p), dz = d + 2 * ovf, top = he + 0.3 + rise;
+  for (const side of [1, -1]) {
+    for (const [key, t, y0, col, inset] of [['timber', 0.22, -0.22, '#d9c4aa', 0], ['snow', 0.27, 0, '#f6f9fc', 0.05]]) {
+      const g = plankBox(L + 0.12 - inset, t, dz - 2 * inset, (L + 0.12 - inset) / 2 - 0.12, y0, 0);
+      g.rotateZ(-ang);
+      if (side < 0) g.rotateY(Math.PI);
+      g.translate(0, top, 0);
+      add(key, g, col);
+    }
+    const lip = new THREE.CylinderGeometry(0.15, 0.15, dz - 0.1, 7);
+    lip.rotateX(Math.PI / 2);
+    lip.scale(1, 0.8, 1);
+    lip.translate(side * (hw + ov - 0.1), top - (hw + ov) * p + 0.16, 0);
+    add('snow', lip, '#f6f9fc');
+    // purlins under the eaves, showing at the gables
+    for (const k of [0.5, 1, (hw + ov - 0.2) / hw]) {
+      const x = side * hw * k;
+      add('timber', plankBox(0.16, 0.2, dz - 0.05, x, top - hw * k * p - 0.24 - 0.2, 0), '#c9b296');
+    }
+  }
+  add('timber', plankBox(0.2, 0.24, dz - 0.05, 0, top - 0.24 - 0.24, 0), '#c9b296');
+  const cap = new THREE.CylinderGeometry(0.27, 0.27, dz, 8);
+  cap.rotateX(Math.PI / 2); cap.scale(1, 0.55, 1); cap.translate(0, top + 0.22, 0);
+  add('snow', cap, '#f6f9fc');
+  // windows: white frames, a cross bar, painted shutters
+  const win = (x, y, z, ry, wall) => {
+    const parts = [
+      ['paint', quad(1.12, 1.42, 0, 0, 0), '#efe9de'],
+      ['glass', quad(0.9, 1.18, 0, 0, 0.012), '#ffffff'],
+      ['paint', quad(0.06, 1.18, 0, 0, 0.022), '#efe9de'],
+      ['paint', quad(0.9, 0.06, 0, 0.12, 0.022), '#efe9de'],
+    ];
+    if (shutter) for (const sx of [-1, 1]) parts.push(['paint', quad(0.52, 1.42, sx * 0.86, 0, 0.03), shutter]);
+    for (const [key, g, col] of parts) { g.rotateY(ry); g.translate(x, y, z); add(key, g, col); }
+  };
+  const floorsY = [];
+  for (let y = 0.95; y + 1.35 < he - 0.2; y += 2.7) floorsY.push(y + 0.71);
+  const ws = (len, gap) => { const n = Math.max(1, Math.floor((len - 1.0) / gap)); return Array.from({ length: n }, (_, i) => -len / 2 + (i + 0.5) * len / n); };
+  for (const y of floorsY) {
+    const out = y < plinth ? 0.02 : cant + 0.02;
+    const yb = y - 0.71 - 0.2; // a window shows if its sill is above the snow
+    for (const z of ws(d, 2.6)) {
+      if (yb > gl(hw, z)) win(hw + out, y, z, Math.PI / 2);
+      if (yb > gl(-hw, z)) win(-hw - out, y, z, -Math.PI / 2);
+    }
+    for (const x of ws(w, 2.4)) {
+      if (o.door !== false && y < 2 && Math.abs(x) < 1.2) continue; // the door goes here
+      if (yb > gl(x, d / 2)) win(x, y, d / 2 + out, 0);
+      if (yb > gl(x, -d / 2) && r() < 0.7) win(x, y, -d / 2 - out, Math.PI);
+    }
+  }
+  // a small window high in each gable
+  if (rise > 1.4) { win(0, he + rise * 0.42, gz + 0.02, 0); win(0, he + rise * 0.42, -gz - 0.02, Math.PI); }
+  // front door with a plank canopy
+  if (o.door !== false && gl(0, d / 2) < 0.3) {
+    add('timber', plankBox(1.15, 2.15, 0.14, 0, 0, d / 2), '#a8865f');
+    add('paint', plankBox(1.4, 2.3, 0.06, 0, 0, d / 2 - 0.02), '#efe9de');
+  }
+  // balconies across the front gable
+  const nb = o.balconies ?? 1;
+  for (let k = 1; k <= nb; k++) {
+    const y = k * 2.7 - 0.1;
+    if (y + 1.0 > he - 0.1 || y < gl(0, d / 2) + 0.4) continue;
+    const bw = Math.min(w - 0.6, 9), bd = 1.3, z0 = d / 2 + cant;
+    add('timber', plankBox(bw, 0.14, bd, 0, y, z0 + bd / 2), '#d9c4aa');
+    add('timber', plankBox(bw, 0.92, 0.07, 0, y + 0.14, z0 + bd - 0.04), '#f0dcc2');
+    for (const sx of [-1, 1]) {
+      add('timber', plankBox(0.07, 0.92, bd, sx * (bw / 2 - 0.035), y + 0.14, z0 + bd / 2), '#f0dcc2');
+      add('timber', plankBox(0.14, 0.36, bd - 0.1, sx * bw * 0.36, y - 0.36, z0 + bd / 2), '#c9b296');
+    }
+    add('timber', plankBox(bw + 0.08, 0.07, 0.16, 0, y + 1.06, z0 + bd - 0.04), '#c9b296');
+    if (o.sign) o.sign(new THREE.Matrix4().multiplyMatrices(M, new THREE.Matrix4().makeTranslation(0, y + 0.6, z0 + bd + 0.01)), bw);
+    o.sign = null;
+  }
+  if (o.sign) o.sign(new THREE.Matrix4().multiplyMatrices(M, new THREE.Matrix4().makeTranslation(0, 3.0, d / 2 + cant + 0.03)), Math.min(w - 1, 5));
+  // chimney
+  if (o.chimney !== false) {
+    const cx = hw * 0.45 * (r() < 0.5 ? -1 : 1), cz = -d * 0.18, ch = top + 1.1 - hw * 0.45 * p;
+    add('paint', plankBox(0.7, ch - he, 0.7, cx, he, cz), plaster);
+    add('snow', plankBox(0.86, 0.16, 0.86, cx, ch, cz), '#f6f9fc');
+  }
+}
+
 export function buildVillage(scene, grid) {
   const r = rng(99);
-  const mats = chaletMaterials();
-  // every chalet merged into one mesh per material: three draw calls for the whole village
+  // every chalet merged into one mesh per material: four draw calls for the whole village
   const B = new Batch();
-  const geos = [chaletGeometry(9, 8, 6), chaletGeometry(12, 10, 8.4, 3), chaletGeometry(7, 7, 5.6), chaletGeometry(10, 14, 6)].map(splitGroups);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
+  const kinds = [[9, 8, 5.9, 2], [12, 10, 8.6, 2], [7.5, 7, 3.6, 0], [10, 13, 5.9, 1]]; // w, d, eaves, balconies
   for (let i = 0; i < 46; i++) {
     const x = lerp(-420, 420, r()), z = lerp(1985, 2210, r());
-    const gi = (r() * geos.length) | 0, ry = Math.round(r() * 3) * Math.PI / 2 + (r() - 0.5) * 0.2;
+    const gi = (r() * 4) | 0, ry = Math.round(r() * 3) * Math.PI / 2 + (r() - 0.5) * 0.2;
     if (Math.abs(x) < 40 && z < 2080) continue; // the plaza at the bottom of the runs
     if (x > 120 && x < 560 && z > 2030 && z < 2145) continue; // the main street (town.js builds it)
     if (PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 14 && z < pk.z1 + 30)) continue;
     const pa = parkAt(x, z); if (pa && pa.w > 0.1) continue;
-    m.compose(pos.set(x, natural(x, z) - 0.6, z), q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, ry), one);
-    geos[gi].forEach((g, k) => B.add(k, g, m));
+    const [w, d, he, bal] = kinds[gi % kinds.length];
+    const y = Math.min(natural(x - w / 2, z - d / 2), natural(x + w / 2, z - d / 2), natural(x - w / 2, z + d / 2), natural(x + w / 2, z + d / 2)) - 0.15;
+    const cs = Math.cos(ry), sn = Math.sin(ry);
+    swissChalet(B, { x, y, z, ry, w, d, he, balconies: bal, plinth: he < 4 ? 0 : 2.5, sink: 2.4, seed: i + 7,
+      ground: (lx, lz) => natural(x + lx * cs + lz * sn, z - lx * sn + lz * cs) - y });
     grid.add(x, z, 6.5);
   }
-  const group = B.build(mats);
+  const group = B.build(swissMats());
   group.name = 'village';
   scene.add(group);
   return group;
 }
 
 // ------------------------------------------------------------------ park furniture
-function kickerMesh(p, f, mat, dyeMat) {
+function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
   const sw = Math.max(1, f.hk * 0.7);
   const cx0 = centerX(p, p.z0 + f.s);
   const nu = Math.ceil(f.L / 0.2), nd = Math.ceil((f.W + 2 * sw) / 0.25);
@@ -680,6 +831,7 @@ function kickerMesh(p, f, mat, dyeMat) {
   dye.position.set(cx0 + f.d, lipY + 0.005, p.z0 + f.s + f.L - 0.14);
   dye.rotation.x = -(f.theta * Math.PI / 180 - ang) ;
   const grp = new THREE.Group(); grp.add(mesh, dye);
+  if (!knuckle) return grp;
   // knuckle line
   const ks = f.s + f.L + f.gap;
   const kn = new THREE.Mesh(new THREE.BoxGeometry(f.Wd - 1, 0.02, 0.35), dyeMat);
@@ -698,6 +850,7 @@ function railMeshes(rails) {
   const M = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3();
   const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
   for (const R of rails) {
+    if (R.type === 'roof') continue; // chalet ridges are drawn with their houses
     const key = R.park.id + '|' + Math.floor((R.a.z - R.park.z0) / 180);
     let B = chunks.get(key); if (!B) chunks.set(key, B = new Batch());
     const sideKey = 'side:' + R.park.id;
@@ -755,12 +908,56 @@ function startGate(p, scene) {
   scene.add(g);
 }
 
-export function buildParks(scene) {
+/** the chalets in a run (roof jumps) and the rows of chalets down both sides of it, merged in stretches */
+function runChalets(p, grid) {
+  const chunks = new Map();
+  const B = s => { const k = Math.floor(s / 200); let b = chunks.get(k); if (!b) chunks.set(k, b = new Batch()); return b; };
+  // houses standing in the run: level, so they show more wall downhill. Their roofs are what the physics rides on.
+  let seed = 300;
+  for (const f of p.feats) {
+    if (f.type !== 'chalet') continue;
+    const x = centerX(p, p.z0 + f.hs) + f.d, zc = p.z0 + f.hs + f.len / 2;
+    swissChalet(B(f.s), {
+      x, y: f.yBase, z: zc, ry: 0, w: f.w, d: f.len, he: f.yEave - f.yBase, rise: f.rise, plinth: 2.4,
+      balconies: 0, door: false, chimney: f.w > 7.5, sink: 0.6, seed: seed++,
+      ground: (lx, lz) => height(x + lx, zc + lz, false) - f.yBase, // the snow, with the landing drift
+    });
+  }
+  // two rows down the lower part of the run, behind the netting, gables to the piste. The drag lift side keeps clear of the track.
+  const lx = liftLineX(p), R = rng(808);
+  for (const side of [-1, 1]) {
+    let s = 120 + R() * 8;
+    while (s < p.L - 14) {
+      const w = 8 + R() * 3, d = 8.5 + R() * 3, z = p.z0 + s + w / 2;
+      const c = centerX(p, z);
+      let x = c + side * (p.hw + FENCE + 3.2 + d / 2);
+      const nearLift = Math.abs(x - lx) < d / 2 + 4;
+      if (!nearLift) {
+        // the front door sits on the snow; the walls go deep enough for the slope across the house
+        const y = height(x - side * d / 2, z, false) - 0.05, ry = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+        const cs = Math.cos(ry), sn = Math.sin(ry);
+        const big = R() < 0.35;
+        swissChalet(B(s), { x, y, z, ry, w, d, he: big ? 8.6 : 5.9, balconies: big ? 2 : 1, sink: 3.2, seed: seed++,
+          ground: (lx, lz) => height(x + lx * cs + lz * sn, z - lx * sn + lz * cs, false) - y });
+        if (grid) grid.add(x, z, Math.max(w, d) * 0.55);
+      }
+      s += w + 5 + R() * 9;
+    }
+  }
+  const group = new THREE.Group();
+  group.name = 'runChalets';
+  for (const b of chunks.values()) group.add(b.build(swissMats()));
+  return group;
+}
+
+export function buildParks(scene, grid) {
   const snowMat = makeSnowMaterial();
   const group = new THREE.Group();
   for (const p of PARKS) {
     const dye = new THREE.MeshStandardMaterial({ color: p.id === 'pipe' ? '#3aa0ff' : '#2f7dd1', roughness: 0.8, transparent: true, opacity: 0.75 });
     for (const f of p.feats) if (f.type === 'kick') group.add(kickerMesh(p, f, snowMat, dye));
+    for (const f of p.feats) if (f.type === 'chalet') group.add(kickerMesh(p, f, snowMat, dye, false));
+    if (p.feats.some(f => f.type === 'chalet')) group.add(runChalets(p, grid));
     startGate(p, group);
     if (p.pipe) {
       // dye lines along the copings
@@ -869,7 +1066,7 @@ export class DragLift {
       const u = (this.phase + i * this.spacing) % this.loop;
       let x, z;
       if (u < this.len) { x = this.trackX; z = this.zBottom - u; } else { x = this.downX; z = this.zTop + (u - this.len); }
-      const hide = skip && skip(i);
+      const hide = (skip && skip(i)) || (this.npc && this.npc[i] && u < this.len);
       p.set(x, this.cableY(z) - 0.05, z);
       q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), u < this.len ? 0.35 : -0.12);
       s.setScalar(hide ? 0 : 1);

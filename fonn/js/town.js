@@ -1,14 +1,14 @@
-// Bærinn: the town at the foot of Fannfell. A main street of colourful tin-clad houses with the bar (Kráin),
+// Bærinn: the town at the foot of Fannfell. A main street of brown timber chalets with the bar (Kráin),
 // the ski shop and the lift kiosk; the Town Park comes down through the houses and finishes at the end of
 // the street. Inside the bar (built as a closed room far off the map) there are stools, a fire and two
 // pool tables. Players walk around here between runs; everything is merged by material so the whole
 // town costs a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=12';
-import { height, centerX } from './terrain.js?v=12';
-import { chaletGeometry, woodTexture, photoTexture, nearTree, liftLineX, splitGroups, Batch, frameOf } from './world.js?v=12';
-import { rng, clamp, lerp } from './util.js?v=12';
+import { PARKS } from './parks.js?v=13';
+import { height, centerX } from './terrain.js?v=13';
+import { photoTexture, woodTexture, nearTree, Batch, swissChalet, swissMats } from './world.js?v=13';
+import { rng, clamp, lerp } from './util.js?v=13';
 
 export const STREET = { x0: 150, x1: 505, z: 2078, half: 7 };
 export const BOUNDS = { x0: 132, x1: 528, z0: 2034, z1: 2132 };
@@ -54,34 +54,23 @@ function signGeo(i, w = 4.2, h = 1.05) {
 }
 
 // ------------------------------------------------------------------ the town outside
-/** houses: [x, z of the front wall, side (+1 front faces +z, -1 faces -z), w, d, wall height, floors, colour, sign] */
+/** houses: [x, z of the front wall, side (+1 front faces +z, -1 faces -z), w, d, eaves height, balconies, shutter colour, sign, role].
+ * All brown timber chalets now (the Town Park run has its own rows, built with the parks). */
 function townHouses() {
   const H = [];
   // north side of the street, fronts facing the street (+z)
-  H.push([190, 2070, 1, 22, 12, 8.4, 3, '#f2efe8', 3]);
-  H.push([255, 2070, 1, 14, 10, 6, 2, '#2f6fae', 1, 'shop']);
-  H.push([300, 2070, 1, 10, 9, 5.6, 2, '#f1c232', 4]);
-  H.push([345, 2070, 1, 11, 9, 6, 2, '#b83a2e']);
-  H.push([455, 2070, 1, 7, 5, 3.4, 1, '#e8e2d6', 2, 'kiosk']);
+  H.push([190, 2070, 1, 20, 12, 8.6, 2, '#7a2f25', 3]);
+  H.push([255, 2070, 1, 13, 10, 5.9, 1, '#3b5a44', 1, 'shop']);
+  H.push([300, 2070, 1, 10, 9, 5.9, 1, '#efe9de', 4]);
+  H.push([345, 2070, 1, 11, 9, 5.9, 1, '#3b5a44']);
+  H.push([455, 2070, 1, 7, 5.5, 3.4, 0, '#7a2f25', 2, 'kiosk']);
   // south side, fronts facing north (-z)
-  H.push([170, 2086, -1, 12, 10, 6, 2, '#5f8f6a']);
-  H.push([225, 2086, -1, 10, 9, 5.6, 2, '#f2efe8']);
-  H.push([300, 2086, -1, 18, 13, 6.5, 2, '#9b2d24', 0, 'bar']);
-  H.push([360, 2086, -1, 12, 10, 6, 2, '#2e5d8c']);
-  H.push([410, 2086, -1, 9, 8, 5.6, 2, '#e0a531']);
-  H.push([468, 2086, -1, 12, 9, 6, 2, '#f2efe8']);
-  // a row of houses down each side of the Town Park, outside its netting and lift
-  const p = PARKS.find(q => q.id === 'town');
-  if (p) {
-    const cols = ['#b83a2e', '#2f6fae', '#f1c232', '#f2efe8', '#5f8f6a', '#9b2d24', '#e0a531'];
-    let k = 0;
-    for (const z of [1880, 1915, 1950, 1985, 2018]) {
-      const x = centerX(p, z) - p.hw - 18;
-      H.push([x, z, 0, 10, 9, 5.6, 2, cols[k++ % cols.length]]);
-    }
-    const lx = liftLineX(p);
-    for (const z of [1895, 1935, 1975]) H.push([lx + 17, z, 0, 10, 9, 5.6, 2, cols[k++ % cols.length]]);
-  }
+  H.push([170, 2086, -1, 12, 10, 5.9, 1, '#7a2f25']);
+  H.push([225, 2086, -1, 10, 9, 5.9, 1, '#2f4a5e']);
+  H.push([300, 2086, -1, 17, 13, 6.4, 1, '#7a2f25', 0, 'bar']);
+  H.push([360, 2086, -1, 12, 10, 5.9, 1, '#3b5a44']);
+  H.push([410, 2086, -1, 9, 8, 5.9, 1, '#efe9de']);
+  H.push([468, 2086, -1, 12, 9, 5.9, 1, '#2f4a5e']);
   return H;
 }
 
@@ -95,33 +84,26 @@ export function buildTown(scene, grid) {
   const obstacles = [];   // axis-aligned boxes and circles the walker can't pass
   const spots = [];       // places to press E
   const r = rng(77);
+  let seed = 41;
   for (const h of townHouses()) {
-    const [x, zf, side, w, d, hw, floors, color, sign, role] = h;
-    const z = side === 0 ? zf : zf - side * d / 2;
+    const [x, zf, side, w, d, he, balconies, shutter, sign, role] = h;
+    const z = zf - side * d / 2;
     const ry = side < 0 ? Math.PI : 0;
-    const y = Math.min(height(x - w / 2, z), height(x + w / 2, z), height(x, z - d / 2), height(x, z + d / 2)) - 0.4;
-    const parts = splitGroups(chaletGeometry(w, d, hw, floors));
-    const mtx = M4(x, y, z, ry);
-    B.add('tin', parts[0], mtx, color);
-    B.add('roof', parts[1], mtx);
-    B.add('win', parts[2], mtx);
-    B.add('frame', frameOf(parts[2]), mtx, '#f4f1ea');
-    // a stone plinth so the house sits in the slope, and a chimney
-    B.add('stone', box(w + 0.3, 1.0, d + 0.3), M4(x, y - 0.55, z, ry), '#6d6a66');
-    B.add('stone', box(0.7, 1.6, 0.7), M4(x + w * 0.25 * (r() < 0.5 ? -1 : 1), y + hw + w * 0.18, z, ry), '#6d6a66');
-    if (side !== 0) {
-      const fz = zf + side * 0.06;
-      // door and step
-      B.add('trim', box(1.3, 2.25, 0.16), M4(x, y + 0.45, fz, ry), '#2a1d14');
-      B.add('stone', box(2.2, 0.45, 1.0), M4(x, y + 0.05, zf + side * 0.5, ry), '#8a8680');
-      if (sign !== undefined) {
-        const sg = signGeo(sign, Math.min(w - 1, role === 'kiosk' ? 4.4 : 5.6), role === 'kiosk' ? 1.1 : 1.4);
-        sg.translate(0, 0, 0.01);
-        B.add('sign', sg, M4(x, y + (role === 'kiosk' ? 3.1 : 3.45), zf + side * 0.12, ry));
-      }
-      if (role) spots.push({ kind: role, x, z: zf + side * 1.3, r: role === 'kiosk' ? 2.6 : 2.2, label: { bar: 'Go into Kráin', shop: 'Ski shop', kiosk: 'Choose a park and go skiing' }[role] });
-    }
-    obstacles.push({ x0: x - (side === 0 ? w : w) / 2 - 0.3, x1: x + w / 2 + 0.3, z0: z - d / 2 - 0.3, z1: z + d / 2 + 0.3 });
+    // the door sits on the street; the walls go down into the snow where the ground falls away
+    const y = height(x, zf) + 0.02;
+    swissChalet(B, {
+      x, y, z, ry, w, d, he, balconies, shutter, plinth: he < 4 ? 0 : 2.5, sink: 2.5, seed: seed++,
+      ground: (lx, lz) => height(x + (side < 0 ? -lx : lx), z + (side < 0 ? -lz : lz)) - y,
+      // the name board goes on the balcony rail, or over the door on a small house
+      sign: sign === undefined ? null : (m, bw) => {
+        const sg = signGeo(sign, Math.min(bw - 0.4, role === 'kiosk' ? 4.4 : 5.6), role === 'kiosk' ? 1.0 : 1.1);
+        B.add('sign', sg, m);
+      },
+    });
+    // a stone step at the door
+    B.add('stone', box(2.2, 0.3, 1.0), M4(x, y - 0.15, zf + side * 0.5, ry), '#8a8680');
+    if (role) spots.push({ kind: role, x, z: zf + side * 1.3, r: role === 'kiosk' ? 2.6 : 2.2, label: { bar: 'Go into Kráin', shop: 'Ski shop', kiosk: 'Choose a park and go skiing' }[role] });
+    obstacles.push({ x0: x - w / 2 - 0.3, x1: x + w / 2 + 0.3, z0: z - d / 2 - 0.3, z1: z + d / 2 + 0.3 });
     grid.add(x, z, Math.max(w, d) * 0.55);
   }
   // the street: plowed, packed snow with tyre ruts
@@ -155,16 +137,34 @@ export function buildTown(scene, grid) {
     B.add('iron', box(0.08, 0.45, 0.45), M4(x + 0.8, y, z), '#22252b');
     obstacles.push({ x0: x - 1, x1: x + 1, z0: z - 0.35, z1: z + 0.35 });
   }
+  // the locker: a row of wooden ski lockers by the ski shop. Your rider and gear are changed here.
+  {
+    const lx = 265, lz = 2070.8, y = height(lx, lz);
+    B.add('timber', box(2.7, 2.15, 0.72), M4(lx, y, lz), '#6a4529');
+    B.add('timber', box(3.0, 0.1, 1.05), M4(lx, y + 2.15, lz + 0.12), '#4e321e');
+    B.add('snow', box(2.9, 0.14, 0.95), M4(lx, y + 2.25, lz + 0.1), '#f4f7fb');
+    for (let i = 0; i < 3; i++) {
+      const dx = lx - 0.86 + i * 0.86;
+      B.add('timber', box(0.76, 1.84, 0.05), M4(dx, y + 0.16, lz + 0.37), '#8d5d36');
+      B.add('iron', box(0.05, 0.2, 0.06), M4(dx + 0.27, y + 0.9, lz + 0.42), '#c9b27a');
+      B.add('paint', box(0.26, 0.14, 0.03), M4(dx, y + 1.74, lz + 0.41), '#efe9de');
+      for (let k = 0; k < 3; k++) B.add('iron', box(0.5, 0.03, 0.03), M4(dx, y + 1.42 + k * 0.08, lz + 0.41), '#2a2622');
+    }
+    // a pair of skis and a board leaning on it
+    B.add('trim', box(0.09, 1.72, 0.03), M4(lx + 1.5, y, lz + 0.3, 0.06), '#c4452f');
+    B.add('trim', box(0.09, 1.72, 0.03), M4(lx + 1.64, y, lz + 0.3, -0.04), '#c4452f');
+    B.add('trim', box(0.28, 1.5, 0.03), M4(lx - 1.55, y, lz + 0.32, -0.08), '#2f4a5e');
+    obstacles.push({ x0: lx - 1.8, x1: lx + 1.85, z0: lz - 0.45, z1: lz + 0.6 });
+    spots.push({ kind: 'locker', x: lx, z: lz + 1.5, r: 2.0, label: 'Open your locker' });
+  }
+  const sw = swissMats();
   const mats = {
-    tin: new THREE.MeshStandardMaterial({ map: photoTexture('tex/iron.jpg?v=12', { repeat: [2.9, 0.75] }), normalMap: photoTexture('tex/iron_n.jpg?v=12', { srgb: false, repeat: [2.9, 0.75] }), vertexColors: true, roughness: 0.55, metalness: 0.15 }),
-    roof: new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
-    win: new THREE.MeshStandardMaterial({ color: 0x1c232c, emissive: 0xffa24a, emissiveIntensity: 0.12, roughness: 0.12, metalness: 0.4 }),
-    frame: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
+    timber: sw.timber, paint: sw.paint, snow: sw.snow, glass: sw.glass,
     stone: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 }),
     sign: new THREE.MeshStandardMaterial({ map: signAtlas(), roughness: 0.6, emissive: 0xffffff, emissiveIntensity: 0.0 }),
-    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=12', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=12', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
+    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=13', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=13', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   mats.sign.emissiveMap = mats.sign.map;
   mats.street.userData.noShadow = true;
@@ -199,7 +199,7 @@ export function buildTown(scene, grid) {
     update(night) {
       headMat.emissiveIntensity = 0.2 + night * 3.5;
       mats.sign.emissiveIntensity = night * 0.5;
-      mats.win.emissiveIntensity = 0.12 + night * 1.4;
+      mats.glass.emissiveIntensity = 0.03 + night * 1.4; // every chalet on the mountain shares this glass
     },
   };
 }

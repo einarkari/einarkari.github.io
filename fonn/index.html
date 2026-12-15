@@ -121,6 +121,19 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 .glp .chal .row .p { background: rgba(255,255,255,.16); }
 .glp .chal .row .p i { background: #e39961; }
 #menu.home .nav .brand { visibility: hidden; }
+/* home background: the Higgsfield key art, slow drift, falling snow */
+#menuBg { position: fixed; inset: 0; z-index: 1; display: none; overflow: hidden; background: #27324d; pointer-events: none; }
+body.homebg #menuBg { display: block; }
+body.homebg .vignette { display: none; }
+#menuBg .ph { position: absolute; inset: -4%; background: url(img/menu-bg.jpg?v=13) 64% 42% / cover no-repeat; animation: mbKen 46s ease-in-out infinite alternate; will-change: transform; }
+#menuBg .sh { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(16,20,38,.62) 0%, rgba(16,20,38,.32) 34%, rgba(16,20,38,0) 58%), linear-gradient(0deg, rgba(12,16,32,.45) 0%, rgba(12,16,32,0) 26%), linear-gradient(180deg, rgba(12,16,32,.35) 0%, rgba(12,16,32,0) 16%); }
+#menuBg .sn { position: absolute; left: 0; right: -200px; top: -240px; bottom: 0; background-image: radial-gradient(circle, rgba(255,255,255,.9) 0 1.4px, transparent 2.2px), radial-gradient(circle, rgba(255,255,255,.7) 0 1px, transparent 1.8px), radial-gradient(circle, rgba(255,255,255,.8) 0 1.2px, transparent 2px); background-size: 200px 240px, 100px 120px, 200px 240px; background-position: 0 0, 40px 70px, 130px 170px; animation: mbSnow 15s linear infinite; opacity: .7; }
+#menuBg .sn.b { right: -400px; top: -480px; background-image: radial-gradient(circle, rgba(255,255,255,.95) 0 2.4px, transparent 3.4px), radial-gradient(circle, rgba(255,255,255,.9) 0 2px, transparent 3px); background-size: 400px 480px, 400px 480px; background-position: 70px 30px, 290px 300px; animation: mbSnowB 16s linear infinite; opacity: .5; filter: blur(.7px); }
+@keyframes mbKen { from { transform: scale(1.0) translate(0, 0); } to { transform: scale(1.07) translate(-1.6%, -1%); } }
+@keyframes mbSnow { from { transform: translate(0, 0); } to { transform: translate(-200px, 240px); } }
+@keyframes mbSnowB { from { transform: translate(0, 0); } to { transform: translate(-400px, 480px); } }
+@media (prefers-reduced-motion: reduce) { #menuBg .ph, #menuBg .sn { animation: none; } }
+body.homebg #riderName { display: none; }
 /* home cards */
 .col { position: absolute; left: 0; top: 0; bottom: 0; width: min(430px, 40vw); display: flex; flex-direction: column; gap: 14px; }
 .card { border-radius: 10px; overflow: hidden; position: relative; border: 1px solid var(--line); }
@@ -258,6 +271,14 @@ body.inpool #touch { display: none !important; }
 .liftui .track { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.35); margin: 10px 0 6px; overflow: hidden; }
 .liftui .track i { display: block; height: 100%; background: #fff; }
 .liftui .time { font-family: var(--display); font-size: 30px; text-shadow: 0 2px 0 rgba(0,0,0,0.3); margin-bottom: 10px; }
+/* jump charge meter: fills while jump is held, MAX after a few seconds */
+.hold { position: absolute; left: 50%; bottom: calc(7vh + var(--sb)); transform: translateX(-50%); width: 230px; padding: 7px 14px 10px; border-radius: 14px; background: rgba(18,22,34,0.5); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.16); text-align: center; pointer-events: none; }
+.hold .hl { font: 700 12px var(--body); letter-spacing: .24em; text-transform: uppercase; color: #fff; margin-bottom: 6px; }
+.hold .ht { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.3); overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.25); }
+.hold .ht i { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: linear-gradient(90deg, #fff, #f3c9a8 55%, #e39961); }
+.hold.max .hl { color: var(--gold); }
+.hold.max .ht i { background: var(--gold); animation: holdmax .5s ease-in-out infinite alternate; }
+@keyframes holdmax { from { filter: brightness(1); } to { filter: brightness(1.35); } }
 .prompt { position: absolute; left: 50%; bottom: calc(120px + var(--sb)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(21,24,33,0.85); border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; font-weight: 600; pointer-events: auto; }
 .key { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 7px; border-radius: 7px; border: 2px solid currentColor; font-weight: 700; font-size: 13px; }
 .feed { position: absolute; right: calc(18px + var(--sr)); top: calc(150px + var(--st)); display: grid; gap: 6px; justify-items: end; }
@@ -285,6 +306,8 @@ body.touch.riding #touch { display: block; }
 #touch .tb { width: 92px; height: 92px; border-radius: 50%; background: rgba(21,24,33,0.55); border: 2px solid rgba(255,255,255,0.6); font-family: var(--display); font-size: 18px; display: grid; place-items: center; touch-action: none; }
 #touch .tb.on { background: rgba(255,255,255,0.4); }
 #touch .tjump { right: calc(30px + var(--sr)); bottom: calc(40px + var(--sb)); width: 110px; height: 110px; }
+#touch .tjump::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; pointer-events: none; background: conic-gradient(#e39961 calc(var(--c, 0) * 360deg), transparent 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px)); }
+#touch .tjump.max::before { background: var(--gold); }
 #touch .tgrab { right: calc(156px + var(--sr)); bottom: calc(30px + var(--sb)); }
 #touch .tlift { right: calc(40px + var(--sr)); bottom: calc(170px + var(--sb)); width: 70px; height: 70px; font-size: 14px; }
 body.touch .mini canvas { width: 130px; height: 130px; }
@@ -337,6 +360,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
 </head>
 <body>
 <canvas id="gl"></canvas>
+<div id="menuBg"><div class="ph"></div><div class="sn"></div><div class="sn b"></div><div class="sh"></div></div>
 <div class="vignette"></div>
 
 <!-- loading -->
@@ -405,6 +429,11 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
         <span class="lb"><span id="partyCardT">Ride with friends</span><small id="partyCardS">Parties of up to 10 riders</small></span>
         <span class="ch">›</span>
       </button>
+      <button class="gl" id="lockerCard">
+        <svg viewBox="0 0 24 24"><path d="M8 3 L4 6 L6 10 L8 9 V21 H16 V9 L18 10 L20 6 L16 3 C15 5 9 5 8 3 Z"/></svg><i class="dv"></i>
+        <span class="lb">Locker<small>Change your rider, outfit and skis</small></span>
+        <span class="ch">›</span>
+      </button>
       <div class="glp">
         <div class="caps">Daily challenges</div>
         <div class="chal" id="chal"></div>
@@ -467,6 +496,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   <div id="bigmap" hidden><div class="frame"><canvas id="bigmapC"></canvas><div class="hint">Trail map · M to close</div><button class="btn close" id="bigmapX">Close</button></div></div>
   <div class="mini"><canvas id="minimap" width="420" height="420" title="Map (M)"></canvas><div class="alt"><div class="mk" id="hudAlt">0 m</div><div class="caps" id="hudSpeed">0 km/h</div></div></div>
   <div class="prompt" id="prompt" hidden></div>
+  <div class="hold" id="hold" hidden><div class="hl" id="holdL">Hold</div><div class="ht"><i id="holdBar"></i></div></div>
   <div class="liftui" id="liftui" hidden>
     <div class="mk">Drag lift</div>
     <div class="track"><i id="liftBar"></i></div>
@@ -512,6 +542,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=12"></script>
+<script type="module" src="js/main.js?v=13"></script>
 </body>
 </html>

@@ -34,6 +34,36 @@ function tuck(pants, jacket) {
   p.needsUpdate = true;
 }
 
+/** the parka's hem hangs over the seat of the pants, so it follows the thighs more than the chest does. As modelled it
+ * was mostly on the torso bone, and in a tuck the back of the hem swung up and out behind the rider like a bustle.
+ * Give the lower jacket the thighs' weight (most at the back), split left and right (once per geometry). */
+function hemToThighs(mesh) {
+  const geo = mesh.geometry;
+  if (geo.userData.hem) return;
+  geo.userData.hem = true;
+  const B = mesh.skeleton.bones.map(b => b.name), iT = B.indexOf('torso'), iL = B.indexOf('thL'), iR = B.indexOf('thR');
+  if (iT < 0 || iL < 0 || iR < 0) return;
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, p = geo.attributes.position;
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (y > 1.0 || Math.abs(x) > 0.34) continue;
+    // only cloth on the torso and thighs (not the sleeves)
+    let th = 0, ok = true;
+    for (let k = 0; k < 4; k++) {
+      const b = si.getComponent(i, k), w = sw.getComponent(i, k);
+      if (w < 1e-4) continue;
+      if (b === iL || b === iR) th += w; else if (b !== iT) ok = false;
+    }
+    if (!ok) continue;
+    const want = ss(1.0, 0.74, y) * (0.55 + 0.37 * ss(-0.02, -0.12, z));
+    const t = Math.max(th, want), left = ss(-0.05, 0.05, x);
+    si.setXYZW(i, iT, iL, iR, iT);
+    sw.setXYZW(i, 1 - t, t * left, t * (1 - left), 0);
+  }
+  si.needsUpdate = true; sw.needsUpdate = true;
+}
+
 export class RiderBodyV2 {
   constructor(scene) {
     this.root = scene;
@@ -45,6 +75,7 @@ export class RiderBodyV2 {
       if (o.isBone) this.bones[o.name] = { bone: o, rest: inv.clone().multiply(o.matrixWorld) };
     });
     tuck(this.pants.geometry, this.jacket.geometry);
+    hemToThighs(this.jacket);
     // bind pose, the numbers in build_rider2.py: arms 40 degrees out from the body, legs 8
     const v = (x, y, z) => new THREE.Vector3(x, y, z), bind = { torso: [v(0, 0.98, 0), new THREE.Quaternion()] };
     for (const [S, s] of [['L', 1], ['R', -1]]) {
