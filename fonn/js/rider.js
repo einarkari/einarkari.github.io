@@ -1,10 +1,14 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt } from './terrain.js?v=12';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=12';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=13';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=13';
 
 const G = 9.81;
+/** seconds of holding jump to load the biggest pop; the meter stops there */
+export const CHARGE_T = 3;
+/** pop speed for a charge of 0..1: a quick tap still pops, a full 3 s load sends it */
+export const popSpeed = (c, stat = 0.5) => (2.3 + 3.7 * Math.pow(c, 0.65)) * (0.85 + 0.3 * stat);
 const UP = new THREE.Vector3(0, 1, 0);
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _n2 = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4();
@@ -49,6 +53,13 @@ export function nameAir(t) {
   return { name, pts: Math.round(pts / 5) * 5, big: deg >= 720 || flips >= 1 };
 }
 
+/** what a slide is called: rails and boxes the usual way, chalet ridges their own */
+function grindName(r, stance, spinOn) {
+  const pre = spinOn >= 180 ? `${spinOn} On ` : '';
+  if (r.type === 'roof') return pre + (stance === 'side' ? 'Ridge Slide' : stance === 'sw' ? 'Switch Ridge Ride' : 'Ridge Ride');
+  return pre + (stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (stance === 'sw' ? 'Switch 50-50' : '50-50'));
+}
+
 export class Rider {
   constructor(opts) {
     this.o = opts; // { rails, trees, onTrick, onBail, onLand, spray, tracks, sound }
@@ -59,6 +70,7 @@ export class Rider {
     this.state = 'ground';
     this.stats = { speed: 0.5, pop: 0.5, spin: 0.5, grip: 0.5 };
     this.charge = 0;
+    this.holdT = 0; // how long jump has been held (the crouch drops fast, then the meter keeps loading)
     this.edge = 0;
     this.skid = 0;
     this.tuck = 0;
@@ -98,6 +110,7 @@ export class Rider {
     this.lastInpX = inp.x;
     for (let i = 0; i < steps; i++) {
       const px = this.pos.x, pz = this.pos.z;
+      this._px = px; this._pz = pz;
       if (this.state === 'ground') this._ground(h, inp);
       else if (this.state === 'air') this._air(h, inp);
       else if (this.state === 'grind') this._grind(h, inp);
@@ -107,6 +120,7 @@ export class Rider {
       this._bounds();
     }
     this.comp = damp(this.comp, 0, 5, dt);
+    if (this.charge === 0) this.holdT = 0;
     for (const [k, t] of this.railCool) { if (t - dt <= 0) this.railCool.delete(k); else this.railCool.set(k, t - dt); }
     const sp = this.speed;
     this.topSpeed = Math.max(this.topSpeed, sp);
@@ -204,10 +218,11 @@ export class Rider {
     // move
     this.pos.addScaledVector(v, dt);
     this.distance += v.length() * dt;
-    // pop: hold jump to load up, release to ollie
-    if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.5);
+    // pop: hold jump to load up (the meter fills over CHARGE_T seconds), release to ollie
+    if (inp.jump) { this.charge = Math.min(1, this.charge + dt / CHARGE_T); this.holdT += dt; }
     else if (this.charge > 0) { this._pop(n); return; }
     if (this._treeHit()) return;
+    if (this._houseWall()) return;
     const h = height(this.pos.x, this.pos.z);
     const n2 = normalAt(this.pos.x, this.pos.z, _n2);
     const gap = this.pos.y - h;
@@ -220,7 +235,7 @@ export class Rider {
   }
 
   _pop(n) {
-    const pv = (2.3 + 1.7 * this.charge) * (0.85 + 0.3 * this.stats.pop);
+    const pv = popSpeed(this.charge, this.stats.pop);
     this.vel.addScaledVector(n, pv);
     this.vel.y += pv * 0.15;
     this.charge = 0;
@@ -272,7 +287,7 @@ export class Rider {
     if (a.late) {
       if (a.t > 0.2) a.late = null;
       else if (!inp.jump) {
-        const pv = (2.3 + 1.7 * a.late.c) * (0.85 + 0.3 * this.stats.pop) * 0.75 * (1 - a.t * 3);
+        const pv = popSpeed(a.late.c, this.stats.pop) * 0.75 * (1 - a.t * 3);
         v.addScaledVector(a.late.n, pv); v.y += pv * 0.15;
         a.popped = true; a.late = null;
         if (this.o.sound) this.o.sound.thump(0.2);
@@ -305,7 +320,9 @@ export class Rider {
     const tti = (this.pos.y - h) / Math.max(1, -v.y);
     if (!inp.x && !ft && Math.abs(a.spinV) < 1.8 && Math.abs(a.flipV) < 2.2 && a.t > 0.12) this._spotLanding(dt, tti < 0.45 ? 7 : 2.4);
     if (this._treeHit()) return;
+    if (v.y < 2.5) this._ridgeAssist(dt);
     if (this._railCheck(false)) return;
+    if (this._houseWall()) return;
     if (this.pos.y <= h && a.t > 0.04) this._land(h);
     else if (this.pos.y <= h) this.pos.y = h;
   }
@@ -414,6 +431,40 @@ export class Rider {
     if (this.state === 'ground') this.pos.y = Math.max(this.pos.y, height(this.pos.x, this.pos.z));
   }
 
+  // ------------------------------------------------------------------ chalets
+  /** coming down over a chalet roof: drift toward its ridge, so the slide is easy to catch on a touch screen */
+  _ridgeAssist(dt) {
+    const rails = this.o.rails;
+    if (!rails) return;
+    const p = this.pos, v = this.vel;
+    for (const r of rails) {
+      if (r.type !== 'roof' || this.railCool.has(r)) continue;
+      if (p.z < r.a.z - 4 || p.z > r.b.z - 0.5 || Math.abs(p.x - r.a.x) > r.f.w / 2 + 1.5 || p.y < r.a.y - 0.3) continue;
+      const want = clamp((r.a.x - p.x) * 3.5, -4, 4);
+      v.x += clamp(want - v.x, -9 * dt, 9 * dt);
+      return;
+    }
+  }
+
+  /** inside a chalet's walls below its roof: that's a wall. Glance off it slowly, fall at speed. */
+  _houseWall() {
+    // a margin as wide as the ground-normal probe, or the slope sampled across the wall would stop the skis first
+    const M = 0.12, hit = houseAt(this.pos.x, this.pos.z, M);
+    if (!hit || this.pos.y > hit.roof - 0.45) return false;
+    const h = hit.h, v = this.vel, px = this._px, pz = this._pz;
+    // the wall that was crossed
+    let nx = 0, nz = 0;
+    if (px <= h.x0 - M) nx = -1; else if (px >= h.x1 + M) nx = 1; else if (pz <= h.z0 - M) nz = -1; else if (pz >= h.z1 + M) nz = 1;
+    else { const dx = Math.min(px - h.x0, h.x1 - px), dz = Math.min(pz - h.z0, h.z1 - pz); if (dx < dz) nx = px - h.x < 0 ? -1 : 1; else nz = pz - (h.z0 + h.z1) / 2 < 0 ? -1 : 1; }
+    if (nx) this.pos.x = nx < 0 ? h.x0 - M - 0.04 : h.x1 + M + 0.04; else this.pos.z = nz < 0 ? h.z0 - M - 0.04 : h.z1 + M + 0.04;
+    const vin = -(v.x * nx + v.z * nz);
+    if (vin > 0) { v.x += nx * vin * 1.25; v.z += nz * vin * 1.25; } // a soft bounce back
+    if (this.o.sound) this.o.sound.thump(Math.min(0.6, 0.15 + vin / 12));
+    if (vin > 5) { this.bail('Hit a chalet'); return true; }
+    if (this.state === 'ground') { this.pos.y = height(this.pos.x, this.pos.z); this.heading = wrapPi(this.heading + (nx ? Math.PI * 0.15 * Math.sign(v.z || 1) : 0)); }
+    return true;
+  }
+
   // ------------------------------------------------------------------ rails and boxes
   _railAssist(v, dt) {
     const rails = this.o.rails;
@@ -457,7 +508,7 @@ export class Rider {
       const top = _d.y + (r.type === 'rail' ? 0.0 : 0.0);
       const dy = p.y - top;
       const along = v.dot(r.dir);
-      if (lat > (r.type === 'box' ? 0.8 : 0.65) || dy < -0.45 || dy > 0.5 || along < 2) continue;
+      if (lat > (r.type === 'roof' ? 1.15 : r.type === 'box' ? 0.8 : 0.65) || dy < -0.45 || dy > 0.5 || along < 2) continue;
       if (!grounded && v.y > 1.5) continue;
       // lock on
       const fwdR = _a.set(0, 0, 1).applyQuaternion(this.q);
@@ -469,7 +520,7 @@ export class Rider {
       if (Math.abs(cosA) > 0.6) { stance = cosA > 0 ? 'fwd' : 'sw'; ang = cosA > 0 ? 0 : Math.PI; }
       else { stance = 'side'; ang = sinA > 0 ? -Math.PI / 2 : Math.PI / 2; }
       const spinOn = this.air ? Math.round(Math.abs(this.air.yaw) / (Math.PI / 2)) * 90 : 0;
-      const name = (spinOn >= 180 ? `${spinOn - (stance === 'side' ? 0 : 0)} On ` : '') + (stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (stance === 'sw' ? 'Switch 50-50' : '50-50'));
+      const name = grindName(r, stance, spinOn);
       this.grind = { r, t, along, stance, ang, name, dist: 0, spinOn, wasAir: !grounded, turnHeld: Math.abs(this.lastInpX || 0) > 0.3 };
       this.air = null;
       this.state = 'grind';
@@ -483,7 +534,7 @@ export class Rider {
 
   _grind(dt, inp) {
     const g = this.grind, r = g.r;
-    const acc = -G * r.dir.y - (r.type === 'box' ? 0.12 : 0.07) * G * Math.sign(g.along);
+    const acc = -G * r.dir.y - (r.type === 'box' ? 0.12 : r.type === 'roof' ? 0.09 : 0.07) * G * Math.sign(g.along);
     g.along += acc * dt;
     g.t += g.along * dt;
     g.dist += Math.abs(g.along) * dt;
@@ -500,19 +551,19 @@ export class Rider {
       g.turnHeld = true;
       if (g.stance === 'side') { g.stance = Math.cos(g.ang0 || 0) < 0 ? 'sw' : 'fwd'; g.ang = g.stance === 'sw' ? Math.PI : 0; }
       else { g.ang0 = g.ang; g.stance = 'side'; g.ang = (inp.x > 0 ? -1 : 1) * Math.PI / 2; }
-      g.name = (g.spinOn >= 180 ? `${g.spinOn} On ` : '') + (g.stance === 'side' ? (r.type === 'box' ? 'Boardslide' : 'Lipslide') : (g.stance === 'sw' ? 'Switch 50-50' : '50-50'));
+      g.name = grindName(r, g.stance, g.spinOn);
       if (this.o.sound) this.o.sound.thump(0.15);
     } else if (Math.abs(inp.x) < 0.3) g.turnHeld = false;
     g.angS = g.angS === undefined ? g.ang : g.angS + clamp(wrapPi(g.ang - g.angS), -9 * dt, 9 * dt);
-    if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.5);
+    if (inp.jump) { this.charge = Math.min(1, this.charge + dt / CHARGE_T); this.holdT += dt; }
     const off = g.t > r.len || g.t < 0 || Math.abs(g.along) < 0.5;
     const popped = !inp.jump && this.charge > 0;
     if (off || popped) {
       this.railCool.set(r, 0.6);
-      const res = { name: g.name, pts: Math.round((80 + g.dist * 22) * (g.stance === 'side' ? 1.3 : 1) * (g.spinOn >= 180 ? 1 + g.spinOn / 360 : 1) / 5) * 5, dist: g.dist, rail: true };
+      const res = { name: g.name, pts: Math.round((80 + g.dist * 22) * (g.stance === 'side' ? 1.3 : 1) * (r.type === 'roof' ? 1.4 : 1) * (g.spinOn >= 180 ? 1 + g.spinOn / 360 : 1) / 5) * 5, dist: g.dist, rail: true };
       if (this.o.onGrind) this.o.onGrind(res);
       this.switch = g.stance === 'sw';
-      this.vel.y += popped ? (2.2 + 1.5 * this.charge) : 0.8;
+      this.vel.y += popped ? 2.2 + 3.4 * Math.pow(this.charge, 0.65) : 0.8;
       this.charge = 0;
       this._takeoff(popped, g.stance === 'side');
       this.air.switch = g.stance === 'sw';
@@ -648,7 +699,7 @@ export class Rider {
     const st = this.state;
     const P = { mode: 'ski', armL: null, armR: null, skiPitch: 0, skiYaw: 0, skiRoll: 0, flail: 0, legTuck: 0, lean: 0, twist: 0, side: 0, poleSwing: 0, spread: 0.13, head: 0 };
     if (st === 'ground') {
-      P.crouch = clamp(0.28 + this.charge * 0.5 + this.tuck * 0.55 + this.comp * 0.55 + this.skid * 0.15, 0, 1);
+      P.crouch = clamp(0.28 + (this.charge > 0 ? 0.3 * Math.min(1, this.holdT / 0.3) + 0.22 * this.charge : 0) + this.tuck * 0.55 + this.comp * 0.55 + this.skid * 0.15, 0, 1);
       P.side = this.edge * 0.45;
       P.twist = -this.edge * 0.3;
       P.lean = this.tuck * 0.15;

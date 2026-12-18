@@ -2,12 +2,14 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=12';
-import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=12';
+import { PARKS } from './parks.js?v=13';
+import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=13';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
 const BLEND = 38; // metres over which a park's grooming blends into the natural slope
+/** the snow on a chalet roof: its top is this far above the straight line from the eaves to the ridge (world.js builds to it) */
+export const ROOF_T = 0.58;
 
 // ------------------------------------------------------------------ the natural mountain
 export function natural(x, z) {
@@ -64,10 +66,28 @@ for (const p of PARKS) {
       f.end = f.s + f.L + f.gap + f.landLen + 5;
     } else if (f.type === 'rail' || f.type === 'box') {
       f.end = f.s + f.len;
+    } else if (f.type === 'chalet') {
+      // the snow kicker: its lip stands a little above the ridge so the rider clears the gable
+      const th = f.theta * Math.PI / 180;
+      f.ridge0 = f.he0 + ROOF_T + f.rise;            // ridge above the snow at the uphill gable
+      f.hk = f.ridge0 + (f.gap ? 0.5 : 0.3);
+      f.R = f.hk / (1 - Math.cos(th));
+      f.L = f.R * Math.sin(th);
+      f.W = f.w + 1.6;                                // kicker width: covers the gable and the eaves
+      f.hs = f.s + f.L + f.gap;                       // the uphill gable
+      f.yEave = profile(p, f.hs) + f.he0;           // the house is level
+      f.yRidge = f.yEave + ROOF_T + f.rise;
+      f.yBase = profile(p, f.hs + f.len);           // the snow at the downhill gable
+      // the drift below the downhill gable: the landing
+      f.hd = Math.min(2.4, (f.yEave - f.yBase) * 0.7);
+      f.tanr = Math.tan(f.rel * Math.PI / 180);
+      f.landLen = f.hd / f.tanr;
+      f.Wd = f.w + 2; f.side = 2.5;
+      f.end = f.hs + f.len + f.landLen + 4;
     }
   }
   buildBends(p);
-  p.jumps = p.feats.filter(f => f.type === 'kick').length;
+  p.jumps = p.feats.filter(f => f.type === 'kick' || f.type === 'chalet').length;
   p.rails = p.feats.filter(f => f.type === 'rail' || f.type === 'box').length;
 }
 
@@ -77,7 +97,7 @@ for (const p of PARKS) {
 function buildBends(p) {
   const busy = [[-200, 26], [p.L - 30, p.L + 200]];
   for (const f of p.feats) {
-    if (f.type === 'kick') busy.push([f.s - 24, f.end]);
+    if (f.type === 'kick' || f.type === 'chalet') busy.push([f.s - 24, f.end]);
     else busy.push([f.s - (f.ramp || 3) - 4, f.end + 3]);
   }
   if (p.pipe) busy.push([p.pipe.s0 - 30, p.pipe.s0 + p.pipe.len + 26]);
@@ -174,6 +194,19 @@ function pipeDepth(pp, s, d) {
   return m * (pp.H - c);
 }
 
+/** top of the snow on a chalet's roof (world y), dd metres across from its ridge; walls at dd = w / 2 */
+export function roofTop(f, dd) { return f.yEave + ROOF_T + f.rise * (1 - dd / (f.w / 2)); }
+
+/** the drift below a chalet's downhill gable, above the base line */
+function driftHeight(f, s, d) {
+  const u = s - (f.hs + f.len);
+  if (u < -0.4 || u > f.landLen + 3) return 0;
+  const dd = Math.abs(d - f.d);
+  if (dd > f.Wd / 2 + f.side) return 0;
+  const lat = 1 - smooth(f.Wd / 2, f.Wd / 2 + f.side, dd);
+  return sq(f.hd - f.tanr * sq(u, 1.2), 0.8) * lat;
+}
+
 /** park surface (base + features) at park coordinates */
 export function parkSurface(p, s, d, withKickers = true) {
   let h = profile(p, s);
@@ -184,6 +217,15 @@ export function parkSurface(p, s, d, withKickers = true) {
       const t = tableHeight(f, s, d);
       const k = withKickers ? kickerHeight(f, s, d) : 0;
       add += Math.max(t, k);
+    } else if (f.type === 'chalet') {
+      // the kicker and the roof are their own meshes; the landing drift is part of the snow
+      let k = driftHeight(f, s, d);
+      if (withKickers) {
+        k = Math.max(k, kickerHeight(f, s, d));
+        const u = s - f.hs, dd = Math.abs(d - f.d);
+        if (u >= 0 && u <= f.len && dd <= f.w / 2) k = Math.max(k, roofTop(f, dd) - h);
+      }
+      add += k;
     } else {
       add += rampHeight(f, s, d);
     }
@@ -237,10 +279,17 @@ export function normalAt(x, z, out = _n, e = 0.08) {
   return out.set(-hx, 2 * e, -hz).normalize();
 }
 
-/** every rail and box on the mountain as a world-space segment */
+/** every rail and box on the mountain as a world-space segment (chalet ridges are 'roof' rails) */
 export function allRails() {
   const out = [];
   for (const p of PARKS) for (const f of p.feats) {
+    if (f.type === 'chalet') {
+      const x = centerX(p, p.z0 + f.hs) + f.d;
+      const a = new THREE.Vector3(x, f.yRidge + 0.04, p.z0 + f.hs + 0.3);
+      const b = new THREE.Vector3(x, f.yRidge + 0.04, p.z0 + f.hs + f.len + 0.7);
+      out.push({ a, b, type: 'roof', park: p, f, dir: b.clone().sub(a).normalize(), len: a.distanceTo(b) });
+      continue;
+    }
     if (f.type !== 'rail' && f.type !== 'box') continue;
     const x = centerX(p, p.z0 + f.s) + f.d;
     const a = new THREE.Vector3(x, profile(p, f.s) + f.h, p.z0 + f.s);
@@ -266,7 +315,7 @@ export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array(srgb ? [224, 224, 224, 255] : [128, 128, 255, 255]), 1, 1); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=12'), one('rock', 'tex/rock.jpg?v=12'), one('powder', 'tex/powder.jpg?v=12'), one('snowN', 'tex/powder_n.jpg?v=12', false), one('rockN', 'tex/rock_n.jpg?v=12', false)]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=13'), one('rock', 'tex/rock.jpg?v=13'), one('powder', 'tex/powder.jpg?v=13'), one('snowN', 'tex/powder_n.jpg?v=13', false), one('rockN', 'tex/rock_n.jpg?v=13', false)]);
 })();
 
 const SNOW_MEAN_GLSL = '#define SNOW_MEAN 0.79\n';
@@ -543,7 +592,7 @@ function outerGeometry() {
 // ------------------------------------------------------------------ jump design speeds
 // For every kicker: the take-off speed that puts a rider (with a normal pop) a third of the way down the landing.
 // The rider physics uses it as a gentle speed check on the run-in, the way real riders scrub speed.
-function flight(p, f, v) {
+function flight(p, f, v, pop = 2.2) {
   const sl = f.s + f.L;
   const z0 = p.z0 + sl, x = centerX(p, p.z0 + f.s) + f.d;
   const y0 = profile(p, sl) + f.hk;
@@ -551,7 +600,7 @@ function flight(p, f, v) {
   const th = f.theta * Math.PI / 180 - a; // take-off angle above horizontal
   let vz = v * Math.cos(th), vy = v * Math.sin(th);
   // a normal pop off the lip
-  vz += -Math.sin(th) * 2.2; vy += Math.cos(th) * 2.2;
+  vz += -Math.sin(th) * pop; vy += Math.cos(th) * pop;
   let z = z0, y = y0;
   for (let i = 0; i < 1200; i++) {
     const sp = Math.hypot(vz, vy), k = 0.0045 * sp;
@@ -562,20 +611,39 @@ function flight(p, f, v) {
   return 1e9;
 }
 function solveSpeed(p, f) {
-  const target = f.s + f.L + f.gap + f.landLen * 0.38;
+  // a kicker wants you a third of the way down its landing with a normal pop; a chalet wants you rolling off the lip
+  // (no pop) to come down near the middle of its ridge, so a pop sends you farther along it or right over the house
+  const ch = f.type === 'chalet';
+  const target = ch ? f.hs + f.len * 0.45 : f.s + f.L + f.gap + f.landLen * 0.38;
   let lo = 4, hi = 40;
-  for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (flight(p, f, m) < target) lo = m; else hi = m; }
+  for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (flight(p, f, m, ch ? 0 : 2.2) < target) lo = m; else hi = m; }
   return (lo + hi) / 2;
 }
 // (table gaps in parks.js were sized with this so each jump wants a natural speed for its size)
-for (const p of PARKS) for (const f of p.feats) if (f.type === 'kick') f.vDesign = solveSpeed(p, f);
+for (const p of PARKS) for (const f of p.feats) if (f.type === 'kick' || f.type === 'chalet') f.vDesign = solveSpeed(p, f);
+
+// ------------------------------------------------------------------ chalets in the runs
+// their footprints, for the walls: below the roof inside one of these is solid house
+export const HOUSES = [];
+for (const p of PARKS) for (const f of p.feats) if (f.type === 'chalet') {
+  const x = centerX(p, p.z0 + f.hs) + f.d;
+  HOUSES.push({ p, f, x, x0: x - f.w / 2, x1: x + f.w / 2, z0: p.z0 + f.hs, z1: p.z0 + f.hs + f.len });
+}
+/** the chalet whose walls stand at (x, z) (m: a margin round them), with the roof's height there, or null */
+export function houseAt(x, z, m = 0) {
+  for (const h of HOUSES) {
+    if (x < h.x0 - m || x > h.x1 + m || z < h.z0 - m || z > h.z1 + m) continue;
+    return { h, roof: roofTop(h.f, Math.min(h.f.w / 2, Math.abs(x - h.x))) };
+  }
+  return null;
+}
 
 /** the jump ahead of a rider on a park's line, if it is close */
 export function jumpAhead(x, z) {
   const pa = parkAt(x, z);
   if (!pa || pa.w < 0.5) return null;
   for (const f of pa.p.feats) {
-    if (f.type !== 'kick') continue;
+    if (f.type !== 'kick' && f.type !== 'chalet') continue;
     const u = pa.s - f.s;
     if (u > -55 && u < f.L && Math.abs(pa.d - f.d) < f.W / 2 + 3) return { f, u, p: pa.p };
   }
