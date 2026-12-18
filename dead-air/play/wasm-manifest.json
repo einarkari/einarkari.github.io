@@ -1,0 +1,17 @@
+[
+  {"path": "/DeadAir/Content/Paks/DeadAir-Wasm.pak", "url": "DeadAir/Content/Paks/DeadAir-Wasm.pak", "size": 9040924, "sha1": "7fbdaa6f02b4065a179a6aae92a80fde4f369ed9"},
+  {"path": "/DeadAir/Content/Paks/DeadAir-Wasm.ucas", "url": "DeadAir/Content/Paks/DeadAir-Wasm.ucas", "size": 94351200, "sha1": "1d035a4249419aa33ca6038558213e0603a87171"},
+  {"path": "/DeadAir/Content/Paks/DeadAir-Wasm.utoc", "url": "DeadAir/Content/Paks/DeadAir-Wasm.utoc", "size": 167663, "sha1": "9b5c710f3b1f8714ca49f40b872f9aaf540bcbc4"},
+  {"path": "/DeadAir/Content/Paks/DeadAir-Wasm_s1.ucas", "url": "DeadAir/Content/Paks/DeadAir-Wasm_s1.ucas", "size": 52441680, "sha1": "a63395a4509afab4abfc732c562f182eaf81f252"},
+  {"path": "/DeadAir/Content/Paks/global.ucas", "url": "DeadAir/Content/Paks/global.ucas", "size": 16, "sha1": "e129f27c5103bc5cc44bcdf0a15e160d445066ff"},
+  {"path": "/DeadAir/Content/Paks/global.utoc", "url": "DeadAir/Content/Paks/global.utoc", "size": 206, "sha1": "feefe947075479c18ecefc4229e5e36a5e043313"},
+  {"path": "/DeadAir/Content/ShaderArchive-DeadAir-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.ushaderbytecode", "url": "DeadAir/Content/ShaderArchive-DeadAir-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.ushaderbytecode", "size": 2146267, "sha1": "92c0a873b21ebb8a9afa94ae8b5b8b130bcae34a", "tier": "deferred"},
+  {"path": "/DeadAir/Content/ShaderArchive-Global-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.ushaderbytecode", "url": "DeadAir/Content/ShaderArchive-Global-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.ushaderbytecode", "size": 5526770, "sha1": "640a6509e7970dda31975ab1480c05b7d4819696", "tier": "deferred"},
+  {"path": "/DeadAir/Content/ShaderTypeInfo-DeadAir-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.stinfo", "url": "DeadAir/Content/ShaderTypeInfo-DeadAir-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.stinfo", "size": 8452, "sha1": "7956329a3582099112e3ac4c5de8d23297549212", "tier": "deferred"},
+  {"path": "/DeadAir/Content/ShaderTypeInfo-Global-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.stinfo", "url": "DeadAir/Content/ShaderTypeInfo-Global-SF_WEBGPU_ES3_1_DEFERRED-SP_WEBGPU_ES3_1_DEFERRED.stinfo", "size": 22572, "sha1": "f49d296fc627b63e570506b0766971a3ecfab22d", "tier": "deferred"},
+  {"path": "/Engine/Config/StagedBuild_DeadAir.ini", "url": "Engine/Config/StagedBuild_DeadAir.ini", "size": 3, "sha1": "57218c316b6921e2cd61027a2387edc31a2d9471"},
+  {"path": "/Engine/Content/Renderer/TessellationTable.bin", "url": "Engine/Content/Renderer/TessellationTable.bin", "size": 259568, "sha1": "3a3402ca2d3531ab8352c818ea1181288bd78c72"},
+  {"path": "/Engine/GlobalShaderCache-SP_WEBGPU_ES3_1_DEFERRED.bin", "url": "Engine/GlobalShaderCache-SP_WEBGPU_ES3_1_DEFERRED.bin", "size": 822819, "sha1": "1bba0e5ff036b5863b72b7a494eb36e7fe519dd1", "tier": "deferred"},
+  {"path": "/shell/cover.jpg", "url": "shell/cover.jpg", "size": 182024, "sha1": "c06ce8304647fa5dc5d4b8892e4c1b6d18f254cd"},
+  {"path": "/shell/intro.js", "url": "shell/intro.js", "size": 2174, "sha1": "8a9d3aebd625d91cadbcb8d9ab1d76e0f9dffdc8"}
+]
