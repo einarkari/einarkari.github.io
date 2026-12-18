@@ -41,6 +41,9 @@ h1 { font-size:clamp(52px,12vw,132px); font-weight:800; letter-spacing:-.045em; 
 .lead { font-size:clamp(18px,2.4vw,22px); line-height:1.45; max-width:36em; margin:0 0 28px; }
 .cta { display:inline-block; background:var(--lamp); color:#17120a; border-radius:999px; padding:14px 26px; font-weight:700; text-decoration:none; }
 .cta:hover { background:#ffc87c; }
+.ctas { display:flex; flex-wrap:wrap; gap:12px; }
+.cta.alt { background:transparent; color:var(--lamp); box-shadow:inset 0 0 0 2px var(--lamp); }
+.cta.alt:hover { background:#ffc87c1f; }
 .note { color:var(--dim); font-size:15px; margin:14px 0 0; }
 section { padding:56px 0; }
 h2 { font-size:clamp(28px,4.6vw,42px); font-weight:750; letter-spacing:-.03em; line-height:1.1; margin:0 0 22px; }
@@ -75,8 +78,12 @@ footer { border-top:1px solid var(--line); padding:32px 0 56px; color:var(--dim)
   <div class="wrap in">
     <h1>Dead Air</h1>
     <p class="lead" data-i18n="lead"></p>
-    <a class="cta" data-i18n="download" href="https://github.com/einarkari/einarkari.github.io/releases/download/dead-air-v0.1/DeadAir-Mac.zip"></a>
+    <div class="ctas">
+      <a class="cta" data-i18n="download" href="https://github.com/einarkari/einarkari.github.io/releases/download/dead-air-v0.1/DeadAir-Mac.zip"></a>
+      <a class="cta alt" data-i18n="play" href="play/"></a>
+    </div>
     <p class="note" data-i18n="size"></p>
+    <p class="note" data-i18n="playNote"></p>
   </div>
 </header>
 
@@ -115,6 +122,8 @@ footer { border-top:1px solid var(--line); padding:32px 0 56px; color:var(--dim)
       <tr><th scope="row">F</th><td data-i18n="k5"></td></tr>
       <tr><th scope="row">V</th><td data-i18n="k6"></td></tr>
       <tr><th scope="row">R</th><td data-i18n="k8"></td></tr>
+      <tr><th scope="row">M</th><td data-i18n="k9"></td></tr>
+      <tr><th scope="row">Tab</th><td data-i18n="k10"></td></tr>
       <tr><th scope="row">Esc</th><td data-i18n="k7"></td></tr>
     </tbody></table>
   </div>
@@ -129,28 +138,30 @@ footer { border-top:1px solid var(--line); padding:32px 0 56px; color:var(--dim)
   const T = {
     is: {
       lead: 'Samvinnu hryllingsleikur fyrir 2 til 4 vini á afskekktri ratsjárstöð í Norður-Atlantshafi, í miðjum blindbyl.',
-      download: 'Sækja fyrir Mac', size: 'Útgáfa 0.1 · 519 MB · Mac með M1 eða nýrri',
+      download: 'Sækja fyrir Mac', size: 'Útgáfa 0.1 · 524 MB · Mac með M1 eða nýrri · Nýr upphafsskjár, kort af eyjunni og verkefnalýsingar',
+      play: 'Spila í vafra', playNote: 'Í vafranum: virkar best í Chrome á tölvu, og bara einn spilari í bili. Samvinnan er í Mac-útgáfunni.',
       storyT: 'Þið eruð ekki ein', story1: 'Óveðrið sló rafmagninu út á stöðinni. Finnið dísilolíu, komið rafstöðinni í gang og kveikið á vitanum svo björgunarþyrlan finni ykkur. Það er fyrsta verkefnið af þremur: í hinum leitið þið í togara sem er frosinn fastur í höfninni og gangsetjið ratsjána uppi á hæðinni.',
       story2: 'Eitthvað er úti í bylnum. Við köllum það Bergmálið, og það heyrir í ykkur. Hlaup og hávaði draga það nær.',
       story3: 'Bergmálið kallar líka á ykkur. Ef þú vilt getur það hermt eftir þinni rödd, en aðeins ef þú kveikir á því á upphafsskjánum. Annars er röddin þín aldrei tekin upp.',
       shotsT: 'Skjámyndir úr leiknum', s2: 'Bergmálið í vasaljósinu.', s3: 'Rafstöðvarskúrinn áður en rafmagnið kemst aftur á.', s4: 'Ratsjáin í þriðja verkefninu. Appelsínuguli punkturinn er á engu korti.',
       howT: 'Svona spilið þið', m1: 'Sæktu skrána og opnaðu hana. Dragðu DeadAir í Applications.', m2: 'Opnaðu leikinn. Mac stoppar hann fyrst, því hann er ekki skráður hjá Apple. Farðu í System Settings → Privacy & Security og veldu Open Anyway.',
-      m3: 'Einn velur verkefni með „Host mission“. Hinir slá inn IP-tölu hans og velja „Join“.', m4: 'Allir þurfa að vera á sama Wi-Fi, og sá sem hýsir þarf að velja „Allow“ þegar Mac spyr um nettengingar.',
+      m3: 'Einn velur verkefni með „Host a mission“. Hinir velja „Join friends“ og slá inn IP-tölu hans.', m4: 'Allir þurfa að vera á sama Wi-Fi, og sá sem hýsir þarf að velja „Allow“ þegar Mac spyr um nettengingar.',
       ipad: 'iPad keyrir leikinn ekki sjálfur. Mac hjá vini getur streymt honum í Safari á sama Wi-Fi. Þetta er enn í prófun og fylgir ekki með skránni.',
-      keysT: 'Takkarnir', mouse: 'Mús', k1: 'Ganga', k2: 'Horfa í kringum sig', k3: 'Hlaupa', k4: 'Nota, eða halda inni til að hella', k5: 'Vasaljós', k6: 'Halda inni til að tala við þá sem eru nálægt', k8: 'Halda inni fyrir talstöðina', k7: 'Aftur á upphafsskjáinn',
+      keysT: 'Takkarnir', mouse: 'Mús', k1: 'Ganga', k2: 'Horfa í kringum sig', k3: 'Hlaupa', k4: 'Nota, eða halda inni til að hella', k5: 'Vasaljós', k6: 'Halda inni til að tala við þá sem eru nálægt', k8: 'Halda inni fyrir talstöðina', k7: 'Aftur á upphafsskjáinn', k9: 'Kort af eyjunni', k10: 'Verkefnalistinn',
       foot: 'Dead Air er leikur eftir Einar Kára, gerður í Unreal Engine 5 og Blender. Skjámyndir úr þróunarútgáfu, desember 2026.'
     },
     en: {
       lead: 'A co-op survival horror game for 2 to 4 friends at a remote radar station in the North Atlantic, in the middle of a blizzard.',
-      download: 'Download for Mac', size: 'Version 0.1 · 519 MB · Mac with M1 or newer',
+      download: 'Download for Mac', size: 'Version 0.1 · 524 MB · Mac with M1 or newer · New title screen, island map and mission briefings',
+      play: 'Play in your browser', playNote: 'In the browser: works best in Chrome on a computer, and single player for now. Co-op is in the Mac download.',
       storyT: 'You are not alone', story1: 'The storm has knocked out the station’s power. Find diesel, start the generator and light the lighthouse so the rescue helicopter can find you. That is the first of three missions: in the others you search a trawler frozen into the harbour and restart the radar on the hill.',
       story2: 'Something is out there in the snow. We call it the Echo, and it can hear you. Running and noise bring it closer.',
       story3: 'The Echo calls out to you, too. If you want, it can copy your voice, but only if you turn that on yourself on the title screen. Otherwise your voice is never recorded.',
       shotsT: 'Screenshots from the game', s2: 'The Echo in the flashlight beam.', s3: 'The generator shed before the power is back.', s4: 'The radar in the third mission. The orange dot isn’t on any map.',
       howT: 'How to play', m1: 'Download the file and open it. Drag DeadAir into Applications.', m2: 'Open the game. Your Mac will stop it the first time, because it isn’t registered with Apple. Go to System Settings → Privacy & Security and choose Open Anyway.',
-      m3: 'One player picks a mission with “Host mission”. The others type in that player’s IP address and choose “Join”.', m4: 'Everyone needs to be on the same Wi-Fi, and the host has to choose “Allow” when the Mac asks about network connections.',
+      m3: 'One player picks a mission with “Host a mission”. The others choose “Join friends” and type in that player’s IP address.', m4: 'Everyone needs to be on the same Wi-Fi, and the host has to choose “Allow” when the Mac asks about network connections.',
       ipad: 'An iPad can’t run the game itself. A friend’s Mac can stream it to Safari on the same Wi-Fi. This is still being tested and isn’t included in the download.',
-      keysT: 'Controls', mouse: 'Mouse', k1: 'Walk', k2: 'Look around', k3: 'Run', k4: 'Use, or hold to pour', k5: 'Flashlight', k6: 'Hold to talk to players nearby', k8: 'Hold for the walkie-talkie', k7: 'Back to the title screen',
+      keysT: 'Controls', mouse: 'Mouse', k1: 'Walk', k2: 'Look around', k3: 'Run', k4: 'Use, or hold to pour', k5: 'Flashlight', k6: 'Hold to talk to players nearby', k8: 'Hold for the walkie-talkie', k7: 'Back to the title screen', k9: 'Map of the island', k10: 'Task list',
       foot: 'Dead Air is a game by Einar Kári, made with Unreal Engine 5 and Blender. Screenshots from a development build, December 2026.'
     }
   };
