@@ -1,22 +1,24 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=13';
-import { Atmos } from './atmos.js?v=13';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=13';
-import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=13';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=13';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=13';
-import { Life } from './life.js?v=13';
-import { PoolGame } from './pool.js?v=13';
-import { Rider } from './rider.js?v=13';
-import { Tracks, Spray, Snowfall } from './fx.js?v=13';
-import { Input } from './input.js?v=13';
-import { Sound } from './audio.js?v=13';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=13';
-import { Account, cleanName } from './account.js?v=13';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=13';
-import { Thumbs } from './thumbs.js?v=13';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=13';
+import { PARKS, SUMMIT } from './parks.js?v=14';
+import { Atmos } from './atmos.js?v=14';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=14';
+import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=14';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=14';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=14';
+import { Life } from './life.js?v=14';
+import { PoolGame } from './pool.js?v=14';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=14';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=14';
+import { Rider } from './rider.js?v=14';
+import { Tracks, Spray, Snowfall } from './fx.js?v=14';
+import { Input } from './input.js?v=14';
+import { Sound } from './audio.js?v=14';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=14';
+import { Account, cleanName } from './account.js?v=14';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=14';
+import { Thumbs } from './thumbs.js?v=14';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=14';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -236,7 +238,7 @@ function buildMapRuns(sc) {
 }
 
 // ------------------------------------------------------------------ distance culling (tablets: fewer draw calls)
-let terrain = null, backdrop = null, cullT = 0, atmos = null, fences = null, wxT = 0, forest = null, town = null, bar = null, npc = null;
+let terrain = null, backdrop = null, cullT = 0, atmos = null, fences = null, wxT = 0, forest = null, town = null, bar = null, npc = null, chess = null;
 const PROPS = [];
 const CULL = { low: 260, medium: 420, high: 650, ultra: 1e9 }[quality] || 650;
 function collectProps(roots) {
@@ -308,6 +310,19 @@ async function buildMountain() {
   npc.root.rotation.y = -Math.PI / 2;
   bar.group.add(npc.root);
   sc.add(me.root);
+  // outdoor chess tables on the main street; the townsfolk (photoreal people) load in the background
+  chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
+  town.obstacles.push(...chess.obstacles);
+  town.spots.push(...chess.spots);
+  loadPeople('?v=14').then(tpls => {
+    if (!tpls.length) return;
+    life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
+    for (const T of chess.tables) if (T.resident >= 0) {
+      const tpl = tpls.find(t => t.def === PEOPLE[T.resident]);
+      if (tpl) { const P = new Person(tpl); if (quality === 'low') P.root.traverse(o => { o.castShadow = false; }); chess.seatResident(T, P); T.residentP = P; }
+    }
+    for (const s of chess.spots) { const T = chess.tables[s.table]; s.label = T.residentP ? `Play chess with ${T.residentP.name}` : 'Sit down and wait for a chess partner'; }
+  });
   rider = new Rider({ rails, trees, tracks, spray, sound, onLand, onGrind, onBail, onLiftEnd });
   (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
   liftBar = makeLiftBar();
@@ -1347,6 +1362,7 @@ function setTouchLabels(townMode) {
 }
 function leaveTownMode() {
   if (pool.open_) pool.close(true);
+  if (chess && chess.open_) { chess.resign(true); chess.close(true); }
   if (place === 'bar') { setOutdoors(true); place = 'street'; }
   document.body.classList.remove('intown', 'inbar');
   setTouchLabels(false);
@@ -1443,6 +1459,8 @@ function useSpot(s) {
   else if (s.kind === 'kiosk') showParks();
   else if (s.kind === 'stool') { walker.sitting = s.stool; walker.pos.set(s.stool.x, 0, s.stool.z); walker.heading = s.stool.heading; }
   else if (s.kind === 'pool') openPoolMenu(s);
+  else if (s.kind === 'chess') openChess(s.table, null);
+  else if (s.kind === 'challenge') { const k = chessFree(); if (k >= 0) openChess(k, s.walker); }
 }
 function standUp() {
   const st = walker.sitting; walker.sitting = null;
@@ -1450,6 +1468,7 @@ function standUp() {
 }
 function townTick(dt) {
   if (pool.open_) { me.pose(walker.pose()); me.update(dt); return; }
+  if (chess && chess.open_) { chessTick(dt); return; }
   const inp = input.read();
   if (input.hit('Escape') || input.hit('KeyP')) { togglePause(); return; }
   if (input.hit('KeyM') && place === 'street') toggleBigMap();
@@ -1465,6 +1484,11 @@ function townTick(dt) {
   const spots = place === 'bar' ? bar.spots : town.spots;
   let near = null, nd = 1e9;
   if (!walker.sitting) for (const s of spots) { const d = Math.hypot(s.x - walker.pos.x, s.z - walker.pos.z); if (d < s.r && d < nd) { nd = d; near = s; } }
+  // anyone walking past can be asked for a game of chess
+  if (!near && !walker.sitting && place === 'street' && life && life.persons && chessFree() >= 0) {
+    const n = life.nearest(walker.pos.x, walker.pos.z);
+    if (n.i >= 0 && n.d < 1.9) { const P = life.walkers[n.i].person; near = { kind: 'challenge', walker: n.i, label: `Ask ${P.name} for a game of chess` }; }
+  }
   const pr = $('prompt');
   if (near) { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> ${esc(near.label)}`; pr.onclick = () => useSpot(near); }
   else if (walker.sitting) { pr.hidden = false; pr.innerHTML = 'Move to stand up'; pr.onclick = () => standUp(); }
@@ -1550,6 +1574,57 @@ function startPool(o, spot) {
       if (!r.quit && !r.left && r.winner === r.mine) { const n = r.mode === 'cpu' ? 80 : 150; career.addCoins(n); toast(`You won at pool: +${n} flakes`); sound.coins(); }
     },
   });
+}
+
+// ------------------------------------------------------------------ chess in town
+/** the free table nobody lives at, if nobody is playing there */
+function chessFree() { const k = chess ? chess.tables.findIndex(T => T.resident < 0 && !T.npc) : -1; return k; }
+let chessWalker = -1;
+function openChess(k, walkerI) {
+  const T = chess.tables[k];
+  let person = T.residentP || null, arriving = false;
+  if (!person) {
+    // a passer-by: the one you asked, or whoever is nearest, walks over and sits down
+    if (!life || !life.persons) { toast('Nobody about right now'); return; }
+    const n = walkerI ?? life.nearest(T.x, T.z).i;
+    if (n < 0) { toast('Nobody about right now'); return; }
+    chessWalker = n;
+    person = life.claim(n);
+    arriving = true;
+  }
+  fadeThen(() => {
+    // sit down at the white end of the table
+    const pr = chess.playerRoot(T);
+    walker.sitting = { x: pr.x, z: pr.z, heading: pr.heading, chess: true };
+    walker.pos.set(pr.x, T.y + 0.46 - 0.8, pr.z); walker.heading = pr.heading;
+    me.root.position.copy(walker.pos);
+    me.root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, walker.heading);
+    input.enabled = false;
+    $('prompt').hidden = true;
+    chess.start({
+      table: k, person, level: person.level, names: [account.name || 'You', person.name], arriving,
+      onEnd: (r) => {
+        input.enabled = true; input.clearHits();
+        walker.sitting = null;
+        walker.pos.set(pr.x - 0.75, height(pr.x - 0.75, pr.z), pr.z);
+        if (arriving) { T.npc = null; if (chessWalker >= 0) life.release(chessWalker); chessWalker = -1; }
+        townCam(true);
+        if (r.win) { const n = [60, 90, 140, 220][r.level] || 100; career.addCoins(n); toast(`You beat ${r.name} at chess: +${n} flakes`); sound.coins(); }
+        else if (r.draw) { career.addCoins(25); toast(`Draw with ${r.name}: +25 flakes`); }
+      },
+    });
+    chess.camera_(0.016);
+  });
+}
+function chessTick(dt) {
+  if (input.hit('Escape')) { chess.resign(true); chess.close(); return; }
+  input.hit('KeyE'); input.hit('Space'); input.hit('KeyP');
+  me.root.position.copy(walker.pos);
+  me.root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, walker.heading);
+  chess.camera_(dt);
+  lights.follow(walker.pos);
+  rider.pos.copy(walker.pos); rider.vel.set(0, 0, 0); rider.heading = walker.heading;
+  sendState(dt);
 }
 
 // ------------------------------------------------------------------ trail map
@@ -1691,8 +1766,9 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
+window.__fonn = { get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
 let homeBg = false;
+const _chessC = new THREE.Vector3(385, 0, 2078);
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -1715,7 +1791,8 @@ function loop(now) {
     return;
   }
   for (const l of lifts) l.update(dt);
-  if (life && !(state === 'town' && place === 'bar')) life.update(dt, state === 'town' ? walker.pos : rider && rider.pos);
+  if (life && !(state === 'town' && place === 'bar')) life.update(dt, state === 'town' ? walker.pos : rider && rider.pos, W.camera.position);
+  if (chess && (state === 'town' ? place === 'street' : state === 'ride') && Math.hypot(W.camera.position.x - _chessC.x, W.camera.position.z - _chessC.z) < 220) chess.update(dt, W.camera.position);
   spray.update(dt);
   const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
   if (atmos && outside) {
@@ -1746,7 +1823,8 @@ function loop(now) {
     if (place === 'street') wsnow.update(dt, W.camera.position);
     else barLights();
     if (window.__camFace !== undefined) { const h = me.parts.head.getWorldPosition(new THREE.Vector3()), a = me.root.rotation.y + window.__camFace; W.camera.position.set(h.x + Math.sin(a) * 0.42, h.y + 0.02, h.z + Math.cos(a) * 0.42); W.camera.lookAt(h); } // screenshot tests
-    if (!pool.open_) renderer.render(W.scene, W.camera);
+    if (chess && chess.open_) chess.render(renderer, W.scene);
+    else if (!pool.open_) renderer.render(W.scene, W.camera);
     return;
   }
   if (state === 'ride') {

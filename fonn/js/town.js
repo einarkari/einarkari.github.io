@@ -5,10 +5,10 @@
 // town costs a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=13';
-import { height, centerX } from './terrain.js?v=13';
-import { photoTexture, woodTexture, nearTree, Batch, swissChalet, swissMats } from './world.js?v=13';
-import { rng, clamp, lerp } from './util.js?v=13';
+import { PARKS } from './parks.js?v=14';
+import { height, centerX } from './terrain.js?v=14';
+import { photoTexture, woodTexture, nearTree, Batch, swissChalet, swissMats } from './world.js?v=14';
+import { rng, clamp, lerp } from './util.js?v=14';
 
 export const STREET = { x0: 150, x1: 505, z: 2078, half: 7 };
 export const BOUNDS = { x0: 132, x1: 528, z0: 2034, z1: 2132 };
@@ -72,6 +72,80 @@ function townHouses() {
   H.push([410, 2086, -1, 9, 8, 5.9, 1, '#efe9de']);
   H.push([468, 2086, -1, 12, 9, 5.9, 1, '#2f4a5e']);
   return H;
+}
+
+/**
+ * the small things that make the street look lived in: plough banks along both sides (with gaps at every
+ * door), icicles along the eaves, firewood stacked by the doors and spruces in half-barrels
+ */
+function details(B, obstacles, r) {
+  const houses = townHouses();
+  const gaps = [];
+  for (const [x, zf, side] of houses) gaps.push([side, x]);
+  for (const [x, z] of [[285, 2071.2], [318, 2084.8], [240, 2084.8], [265, 2070.8]]) gaps.push([z < STREET.z ? 1 : -1, x]);
+  for (const T of [343, 366, 428]) { gaps.push([1, T]); gaps.push([-1, T]); }
+  // plough banks: lumpy half-tubes of old snow, a little grey at the street side
+  for (const side of [1, -1]) {
+    const zc = side > 0 ? STREET.z - STREET.half + 0.3 : STREET.z + STREET.half - 0.3;
+    let x = STREET.x0 + 2;
+    while (x < STREET.x1 - 2) {
+      const len = 3 + r() * 5;
+      let x1 = Math.min(STREET.x1 - 2, x + len);
+      // stop short of a door, a bench or the locker
+      const hit = gaps.find(([s, gx]) => s === side && gx + 1.8 > x && gx - 1.8 < x1);
+      if (hit) { x1 = hit[1] - 1.8; if (x1 - x < 1.2) { x = hit[1] + 1.8; continue; } }
+      const L = x1 - x, rad = 0.42 + r() * 0.25, ph = r() * 6.28;
+      const g = new THREE.CylinderGeometry(rad, rad * 1.15, L, 9, Math.max(2, Math.ceil(L / 0.5)), false, 0, Math.PI);
+      g.rotateZ(Math.PI / 2);
+      g.rotateX(side > 0 ? 0 : Math.PI);
+      const p = g.attributes.position;
+      const col = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const X = p.getX(i) + (x + x1) / 2, yy = p.getY(i), zz = p.getZ(i);
+        const n = Math.sin(X * 1.3 + side + ph) * 0.13 + Math.sin(X * 3.1 + ph * 2) * 0.07 + Math.sin(zz * 7 + X * 2.3) * 0.05 + Math.sin(X * 9.7 + zz * 5) * 0.025;
+        const ends = Math.min(1, Math.min(X - x, x1 - X) / 0.6);
+        const sy = (0.5 + n) * (0.3 + 0.7 * Math.sqrt(Math.max(0, ends)));
+        p.setXYZ(i, X, height(X, STREET.z + zz * 1.25 + (zc - STREET.z)) - 0.05 + Math.max(0, yy) * sy, zc + zz * 1.25);
+        // dirty grey on the face toward the road, clean white on top and behind
+        const road = side > 0 ? Math.max(0, zz) : Math.max(0, -zz);
+        const k = 0.88 + Math.max(0, yy / rad) * 0.12 - road * 0.18;
+        col[i * 3] = k * 0.96; col[i * 3 + 1] = k * 0.98; col[i * 3 + 2] = k;
+      }
+      g.computeVertexNormals();
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      B.add('bank', g, null, null);
+      obstacles.push({ x0: x, x1, z0: zc - rad * 1.1, z1: zc + rad * 1.1 });
+      x = x1 + 0.4 + r() * 1.2;
+    }
+  }
+  const M4 = (x, y, z, ry = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
+  for (const [hx, zf, side, w, d, he] of houses) {
+    const y = height(hx, zf) + 0.02, z = zf - side * d / 2, ry = side < 0 ? Math.PI : 0;
+    const M = M4(hx, y, z, ry);
+    // icicles along both eaves (same roof maths as swissChalet)
+    const hw = w / 2, rise = Math.min(2.6, w * 0.19), p = rise / hw, ov = 1.15, ovf = 1.35, top = he + 0.3 + rise, dz = d + 2 * ovf;
+    const ey = top - (hw + ov) * p - 0.05;
+    for (const sx of [1, -1]) for (let zz = -dz / 2 + 0.2; zz < dz / 2 - 0.1; zz += 0.18 + r() * 0.35) {
+      const L = 0.08 + Math.pow(r(), 2.2) * 0.75;
+      const g = new THREE.ConeGeometry(0.018 + L * 0.03, L, 5); g.rotateX(Math.PI); g.translate(sx * (hw + ov - 0.08), ey - L / 2, zz);
+      B.add('ice', g.applyMatrix4(M), null, '#e8f4ff');
+    }
+    // firewood stacked against the front wall on one side of the door
+    if (w > 8 && r() < 0.8) {
+      const lx = (r() < 0.5 ? -1 : 1) * (hw - 1.6), rows = 5 + ((r() * 3) | 0);
+      for (let row = 0; row < rows; row++) for (let k = 0; k < 9; k++) {
+        const g = new THREE.CylinderGeometry(0.075 + r() * 0.02, 0.075 + r() * 0.02, 0.42, 7);
+        g.rotateX(Math.PI / 2);
+        g.translate(lx - 0.68 + k * 0.17 + (row % 2) * 0.08, 0.09 + row * 0.15, d / 2 + 0.3);
+        B.add('logs', g.applyMatrix4(M), null, r() < 0.5 ? '#c9a27a' : '#b38a62');
+      }
+      // a little roof of snow on the pile
+      const sg = new THREE.BoxGeometry(1.7, 0.08, 0.5); sg.translate(lx, 0.12 + rows * 0.15, d / 2 + 0.3);
+      B.add('snow', sg.applyMatrix4(M), null, '#f4f7fb');
+      const c = new THREE.Vector3(lx, 0, d / 2 + 0.3).applyMatrix4(M);
+      obstacles.push({ x0: c.x - 0.9, x1: c.x + 0.9, z0: c.z - 0.35, z1: c.z + 0.35 });
+    }
+  }
 }
 
 export function inTownArea(x, z) {
@@ -157,6 +231,7 @@ export function buildTown(scene, grid) {
     obstacles.push({ x0: lx - 1.8, x1: lx + 1.85, z0: lz - 0.45, z1: lz + 0.6 });
     spots.push({ kind: 'locker', x: lx, z: lz + 1.5, r: 2.0, label: 'Open your locker' });
   }
+  details(B, obstacles, r);
   const sw = swissMats();
   const mats = {
     timber: sw.timber, paint: sw.paint, snow: sw.snow, glass: sw.glass,
@@ -164,7 +239,10 @@ export function buildTown(scene, grid) {
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 }),
     sign: new THREE.MeshStandardMaterial({ map: signAtlas(), roughness: 0.6, emissive: 0xffffff, emissiveIntensity: 0.0 }),
-    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=13', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=13', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
+    bank: new THREE.MeshStandardMaterial({ vertexColors: true, map: photoTexture('tex/powder.jpg?v=14', { size: 512 }), normalMap: photoTexture('tex/powder_n.jpg?v=14', { srgb: false }), normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.95 }),
+    logs: new THREE.MeshStandardMaterial({ vertexColors: true, map: photoTexture('tex/bark.jpg?v=14', { size: 512 }), roughness: 0.9 }),
+    ice: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.72, depthWrite: false }),
+    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=14', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=14', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   mats.sign.emissiveMap = mats.sign.map;
   mats.street.userData.noShadow = true;
@@ -177,6 +255,22 @@ export function buildTown(scene, grid) {
   lampPos.forEach((p, i) => heads.setMatrixAt(i, m.makeTranslation(p[0], p[1], p[2])));
   heads.computeBoundingSphere();
   group.add(heads);
+  // Christmas lights strung across the street from lamp to lamp
+  const bulbPos = [], wires = [];
+  for (const x of lampXs) {
+    const zN = STREET.z - STREET.half - 0.4, zS = STREET.z + STREET.half + 0.4;
+    const yN = height(x, zN) + 4.1, yS = height(x + 13, zS) + 4.1;
+    const a = new THREE.Vector3(x, yN, zN), b2 = new THREE.Vector3(x + 13 < STREET.x1 ? x + 13 : x, yS, zS);
+    const n = 40, pts = [];
+    for (let i = 0; i <= n; i++) { const t = i / n, p = a.clone().lerp(b2, t); p.y -= Math.sin(t * Math.PI) * 1.1; pts.push(p); if (i % 2 === 1) bulbPos.push(p.clone().add(new THREE.Vector3(0, -0.08, 0))); }
+    wires.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.008, 3));
+  }
+  group.add(new THREE.Mesh(mergeGeometries(wires), new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.6 })));
+  const sbulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.055, 6, 5), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.3, roughness: 0.3 }), bulbPos.length);
+  const sbc = ['#ffd27a', '#ffb347', '#fff1c8', '#ff7a5a', '#ffd27a'];
+  bulbPos.forEach((p, i) => { sbulbs.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)); sbulbs.setColorAt(i, new THREE.Color(sbc[i % sbc.length])); });
+  sbulbs.computeBoundingSphere();
+  group.add(sbulbs);
   // the town tree
   const tx = 395, tz = STREET.z, ty = height(tx, tz);
   const nt = nearTree(1), tree = new THREE.Mesh(nt.geo, nt.mat);
@@ -199,6 +293,7 @@ export function buildTown(scene, grid) {
     update(night) {
       headMat.emissiveIntensity = 0.2 + night * 3.5;
       mats.sign.emissiveIntensity = night * 0.5;
+      sbulbs.material.emissiveIntensity = 0.25 + night * 2.6;
       mats.glass.emissiveIntensity = 0.03 + night * 1.4; // every chalet on the mountain shares this glass
     },
   };
@@ -386,7 +481,7 @@ export class Walker {
   }
 
   pose() {
-    if (this.sitting) return { mode: 'sit', stride: 0, crouch: 0, legTuck: 0, flail: 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0, skiRoll: 0, head: 0 };
+    if (this.sitting) return { mode: 'sit', lean: 0, stride: 0, crouch: 0, legTuck: 0, flail: 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0, skiRoll: 0, head: 0 };
     const sp = Math.abs(this.moved || 0);
     return { mode: 'walk', gait: this.gait, stride: Math.min(1.25, sp / 1.7), crouch: 0, legTuck: this.air ? 0.25 : 0, flail: 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0, skiRoll: 0, head: 0, lean: 0, side: 0, twist: 0 };
   }

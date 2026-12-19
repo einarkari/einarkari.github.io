@@ -125,7 +125,7 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 #menuBg { position: fixed; inset: 0; z-index: 1; display: none; overflow: hidden; background: #27324d; pointer-events: none; }
 body.homebg #menuBg { display: block; }
 body.homebg .vignette { display: none; }
-#menuBg .ph { position: absolute; inset: -4%; background: url(img/menu-bg.jpg?v=13) 64% 42% / cover no-repeat; animation: mbKen 46s ease-in-out infinite alternate; will-change: transform; }
+#menuBg .ph { position: absolute; inset: -4%; background: url(img/menu-bg.jpg?v=14) 64% 42% / cover no-repeat; animation: mbKen 46s ease-in-out infinite alternate; will-change: transform; }
 #menuBg .sh { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(16,20,38,.62) 0%, rgba(16,20,38,.32) 34%, rgba(16,20,38,0) 58%), linear-gradient(0deg, rgba(12,16,32,.45) 0%, rgba(12,16,32,0) 26%), linear-gradient(180deg, rgba(12,16,32,.35) 0%, rgba(12,16,32,0) 16%); }
 #menuBg .sn { position: absolute; left: 0; right: -200px; top: -240px; bottom: 0; background-image: radial-gradient(circle, rgba(255,255,255,.9) 0 1.4px, transparent 2.2px), radial-gradient(circle, rgba(255,255,255,.7) 0 1px, transparent 1.8px), radial-gradient(circle, rgba(255,255,255,.8) 0 1.2px, transparent 2px); background-size: 200px 240px, 100px 120px, 200px 240px; background-position: 0 0, 40px 70px, 130px 170px; animation: mbSnow 15s linear infinite; opacity: .7; }
 #menuBg .sn.b { right: -400px; top: -480px; background-image: radial-gradient(circle, rgba(255,255,255,.95) 0 2.4px, transparent 3.4px), radial-gradient(circle, rgba(255,255,255,.9) 0 2px, transparent 3px); background-size: 400px 480px, 400px 480px; background-position: 70px 30px, 290px 300px; animation: mbSnowB 16s linear infinite; opacity: .5; filter: blur(.7px); }
@@ -153,6 +153,28 @@ body.homebg #riderName { display: none; }
 body.intown #hud .score, body.intown .mini .alt, body.intown #roster:empty { display: none; }
 body.inbar .mini { display: none; }
 body.inpool #touch { display: none !important; }
+body.inchess #touch, body.inchess #hud, body.inchess #prompt { display: none !important; }
+#chess { position: fixed; inset: 0; z-index: 30; pointer-events: none; font-family: "DM Sans", Arial, sans-serif; color: #fff; }
+#chess[hidden] { display: none; }
+#chess .bc { position: absolute; top: calc(12px + var(--st)); left: calc(16px + var(--sl)); font: 600 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.06em; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+#chess .bc .rec { color: #ff3b30; animation: recb 1.2s steps(2) infinite; }
+@keyframes recb { 50% { opacity: 0.2; } }
+#chess .bc .dim { opacity: 0.75; }
+#chess .bcr { position: absolute; top: calc(12px + var(--st)); right: calc(16px + var(--sr)); font: 600 12px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.08em; opacity: 0.8; text-align: right; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+#chess .chbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--sb)); display: flex; gap: 10px; align-items: center; pointer-events: auto; background: rgba(12,13,16,0.62); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 8px 10px 8px 16px; max-width: calc(100vw - 24px); }
+#chess .who { display: flex; flex-direction: column; min-width: 0; }
+#chess .who b { font-family: var(--display); font-weight: 400; font-size: 20px; }
+#chess .who span { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+#chess #chStatus { font-size: 14px; padding: 0 8px; min-width: 150px; }
+#chess #chMoves { font: 12px ui-monospace, Menlo, monospace; opacity: 0.7; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#chess button { pointer-events: auto; background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 9px 12px; font: 600 13px "DM Sans", Arial, sans-serif; cursor: pointer; }
+#chess button:hover { background: rgba(255,255,255,0.2); }
+#chPromo, #chEnd { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); pointer-events: auto; background: rgba(12,13,16,0.82); border: 1px solid rgba(255,255,255,0.16); border-radius: 14px; padding: 16px 18px; text-align: center; backdrop-filter: blur(10px); }
+#chPromo[hidden], #chEnd[hidden] { display: none; }
+#chPromo button { font-size: 26px; width: 54px; height: 54px; margin: 4px; padding: 0; }
+#chEnd b { display: block; font-family: var(--display); font-weight: 400; font-size: 40px; margin-bottom: 6px; }
+#chEnd span { display: block; max-width: 340px; margin: 0 auto 14px; opacity: 0.85; font-size: 14px; }
+@media (max-width: 700px) { #chess #chMoves { display: none; } #chess #chStatus { min-width: 0; font-size: 13px; } #chess .who b { font-size: 17px; } }
 #pool { position: fixed; inset: 0; z-index: 40; background: radial-gradient(ellipse at 50% 40%, #2a1d16, #0d0a08 75%); display: grid; grid-template-rows: auto 1fr auto; padding: calc(10px + var(--st)) calc(12px + var(--sr)) calc(10px + var(--sb)) calc(12px + var(--sl)); }
 #pool[hidden] { display: none; }
 #pool canvas { width: 100%; height: 100%; touch-action: none; display: block; }
@@ -529,6 +551,20 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
 
 <!-- pool at Kráin -->
 <div id="pool" hidden></div>
+<div id="chess" hidden>
+  <div class="bc"><span class="rec">●</span> REC &nbsp;<span id="bcTime"></span><br><span class="dim">FÖNN BODYCAM · UNIT 07 · ÞORPIÐ</span></div>
+  <div class="bcr">AXIAL 1080p30<br>▮▮▮▯ 74%</div>
+  <div class="chbar">
+    <div class="who"><b id="chOpp">—</b><span id="chOppSub"></span></div>
+    <div id="chStatus"></div>
+    <div id="chMoves"></div>
+    <div class="who" style="text-align:right"><b id="chYou">You</b><span>white</span></div>
+    <button id="chResign">Resign</button>
+    <button id="chLeave">Leave</button>
+  </div>
+  <div id="chPromo" hidden><div style="margin-bottom:8px;font-size:13px;opacity:.8">Promote to</div><button data-p="q">♕</button><button data-p="r">♖</button><button data-p="b">♗</button><button data-p="n">♘</button></div>
+  <div id="chEnd" hidden><b></b><span></span><button>Stand up</button></div>
+</div>
 
 <!-- generic modal -->
 <div id="modal" class="modal" hidden><div class="mbox panel" id="mbox"></div></div>
@@ -542,6 +578,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=13"></script>
+<script type="module" src="js/main.js?v=14"></script>
 </body>
 </html>

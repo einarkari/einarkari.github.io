@@ -3,9 +3,9 @@
 // figure's coat colour is its instance colour), so the whole crowd costs six draw calls however many there are.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=13';
-import { height, centerX } from './terrain.js?v=13';
-import { rng } from './util.js?v=13';
+import { PARKS } from './parks.js?v=14';
+import { height, centerX } from './terrain.js?v=14';
+import { rng } from './util.js?v=14';
 
 const COATS = ['#c8432f', '#e39961', '#2f6fae', '#3f7d55', '#e8e2d6', '#24262c', '#d6b23a', '#7a3d8c', '#5b8fc7', '#9b2d24', '#f08a2e', '#4a5560'];
 const SKIN = ['#f1c7a8', '#d9a383', '#b57b58', '#8a5a3c', '#f4d2bc'];
@@ -107,7 +107,7 @@ export class Life {
     // walkers on the main street
     this.walkers = [];
     if (street) {
-      const n = quality === 'low' ? 14 : 20;
+      const n = quality === 'low' ? 10 : 16;
       for (let i = 0; i < n; i++) {
         const lane = (i % 2 ? 1 : -1) * (3.4 + R() * 2.2);
         // most of them stroll the busy middle of the street (bar, shop, bakery); a few go end to end
@@ -139,8 +139,39 @@ export class Life {
     this.t = 0;
   }
 
+  /**
+   * swap the stand-in walkers for real people (js/people.js): one Person per walker, cycling through the
+   * cast so neighbours differ. The instanced figures stay as the fallback if the models never load.
+   */
+  usePeople(templates, Person, scene, { shadows = true, name, level } = {}) {
+    templates = templates.filter(t => !t.def.resident);
+    if (!templates.length || !this.walkers.length) return;
+    this.shadows = shadows;
+    this.persons = this.walkers.map((w, i) => {
+      const P = new Person(templates[(i * 5 + (i >> 1)) % templates.length]);
+      if (name) P.name = name(P.def, i);
+      if (level) P.level = level(P.def, i);
+      P.root.traverse(o => { if (o.isMesh) o.castShadow = shadows; });
+      scene.add(P.root);
+      w.person = P;
+      // real people walk at their own pace; the clip is tuned for about 1.2 m/s
+      w.v = 1.05 + (w.v - 1.0) * 0.5;
+      return P;
+    });
+    for (const m of [this.walkCoat, this.walkHead, this.walkLegs]) m.visible = false;
+  }
+  /** take a walker out of the crowd (to sit down for a game of chess); release() puts them back */
+  claim(i) { const w = this.walkers[i]; w.claimed = true; return w.person; }
+  release(i) { const w = this.walkers[i]; w.claimed = false; w.pause = 1.5; if (w.person) { w.x = clampN(w.person.root.position.x, w.x0, w.x1); } }
+  /** the walker nearest to (x, z) and how far away */
+  nearest(x, z, free = true) {
+    let best = -1, bd = 1e9;
+    this.walkers.forEach((w, i) => { if (free && w.claimed) return; const d = Math.hypot(w.x - x, w.z - z); if (d < bd) { bd = d; best = i; } });
+    return { i: best, d: bd };
+  }
+
   /** dt seconds; player: the local rider's position, so nobody rides up on the same T-bar or stands inside you */
-  update(dt, player) {
+  update(dt, player, camPos = null) {
     this.t += dt;
     let k = 0;
     // run skiers: down the fall line in a slow S, leaning into each turn; back to the top at the bottom
@@ -190,7 +221,37 @@ export class Life {
     if (this.rods) this.rods.instanceMatrix.needsUpdate = true;
     this.skiCoat.instanceMatrix.needsUpdate = true; this.skiRest.instanceMatrix.needsUpdate = true;
     // townsfolk: amble along the street, stop now and then, turn round at the ends
-    if (this.walkers.length) {
+    if (this.persons) {
+      this.walkers.forEach(w => {
+        if (w.claimed) return;
+        if (w.pause > 0) w.pause -= dt;
+        else {
+          w.x += w.dir * w.v * dt;
+          if (w.x > w.x1 || w.x < w.x0) { w.dir = -w.dir; w.x = Math.max(w.x0, Math.min(w.x1, w.x)); }
+          if (Math.random() < dt * 0.06) w.pause = 2 + Math.random() * 7;
+        }
+        const dp = player ? Math.hypot(player.x - w.x, player.z - w.z) : 99;
+        if (dp < 1.0) w.pause = Math.max(w.pause, 0.5);
+        const P = w.person, moving = w.pause <= 0;
+        // turn round smoothly at the ends instead of snapping
+        const yaw = w.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        w.yaw = w.yaw === undefined ? yaw : w.yaw + Math.atan2(Math.sin(yaw - w.yaw), Math.cos(yaw - w.yaw)) * (1 - Math.exp(-4 * dt));
+        P.root.position.set(w.x, height(w.x, w.z), w.z);
+        P.root.rotation.set(0, w.yaw, 0);
+        // people glance at you as you pass
+        const lw = player && dp < 5 ? 0.7 : 0;
+        P.lookW += (lw - P.lookW) * (1 - Math.exp(-3 * dt));
+        if (player) P.look.set(player.x, player.y + 1.45, player.z);
+        // far away people are updated less often
+        w.acc = (w.acc || 0) + dt;
+        const dc = camPos ? Math.hypot(camPos.x - w.x, camPos.z - w.z) : 0;
+        // far off they are not drawn at all; only people near the camera cast a shadow
+        P.root.visible = dc < 160;
+        if (P.mesh) P.mesh.castShadow = this.shadows && dc < 45;
+        if (!P.root.visible) return;
+        if (dc < 70 || w.acc > 0.12) { P.updateWalk(w.acc, moving ? w.v : 0); w.acc = 0; }
+      });
+    } else if (this.walkers.length) {
       const Ry = new THREE.Matrix4(), leg = new THREE.Matrix4();
       this.walkers.forEach((w, i) => {
         if (w.pause > 0) w.pause -= dt;
@@ -217,3 +278,5 @@ export class Life {
     }
   }
 }
+
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));

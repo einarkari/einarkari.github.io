@@ -2,11 +2,11 @@
 // posed every frame with two-bone IK so feet stay in the bindings and hands reach the grips or grab the skis.
 // Root space: origin on the snow between the skis, +z = ski tips, +y = up, +x = the rider's left.
 import * as THREE from 'three';
-import { clamp, lerp, damp, smooth } from './util.js?v=13';
+import { clamp, lerp, damp, smooth } from './util.js?v=14';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { RiderBodyV2, recolour } from './rider_rig.js?v=13';
+import { RiderBodyV2, recolour } from './rider_rig.js?v=14';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
@@ -32,7 +32,7 @@ export const DEFAULT_LOOK = {
 // skis and board with sidewalls, bindings, grips and baskets. Each piece sits in the same local space as the procedural
 // shape it replaces and carries baked ambient occlusion in its vertex colours. If it fails to load, the procedural shapes stay.
 let KIT = null;
-const kitV1 = new GLTFLoader().loadAsync('models/rider.glb?v=13').then(gl => {
+const kitV1 = new GLTFLoader().loadAsync('models/rider.glb?v=14').then(gl => {
   KIT = {};
   gl.scene.updateMatrixWorld(true);
   for (const node of gl.scene.children) {
@@ -55,9 +55,9 @@ const kitV1 = new GLTFLoader().loadAsync('models/rider.glb?v=13').then(gl => {
 // Recolour masks: jacket R = chest and sleeve band, G = dark trim, B = crease shading. If it fails, the v1 pieces stay.
 let V2 = null;
 const v2Body = Promise.all([
-  new GLTFLoader().loadAsync('models/rider_v2.glb?v=13'),
-  new THREE.TextureLoader().loadAsync('models/rider_jacket_mask.jpg?v=13'),
-  new THREE.TextureLoader().loadAsync('models/rider_pants_mask.jpg?v=13'),
+  new GLTFLoader().loadAsync('models/rider_v2.glb?v=14'),
+  new THREE.TextureLoader().loadAsync('models/rider_jacket_mask.jpg?v=14'),
+  new THREE.TextureLoader().loadAsync('models/rider_pants_mask.jpg?v=14'),
 ]).then(([gl, mj, mp]) => { V2 = { scene: gl.scene, mj, mp }; }).catch(e => { console.warn('rider v2', e); V2 = null; });
 export const kitReady = Promise.all([kitV1, v2Body]);
 /** quantized glTF attributes back to plain floats, so transforms and the custom shaders work on them */
@@ -356,7 +356,7 @@ function fabrics() {
       return tw * 0.06 + Math.pow(fold, 1.4) * 3.0;
     }, 3.0, 2, 2),
     // the Higgsfield ripstop photo as a fine weave (the folds themselves are modelled in Blender)
-    photoNylon: (() => { const t = new THREE.TextureLoader().load('tex/nylon_n.jpg?v=13'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 4; return t; })(),
+    photoNylon: (() => { const t = new THREE.TextureLoader().load('tex/nylon_n.jpg?v=14'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.anisotropy = 4; return t; })(),
     knit: normalTex(128, (u, v) => Math.abs(Math.sin(u * 40 * Math.PI)) * 0.35 + Math.abs(Math.sin(v * 40 * Math.PI)) * 0.2, 2.0, 3, 3),
   };
   return FAB;
@@ -727,7 +727,7 @@ export class Skier {
       : sit ? v4.set(0, 0.8, -0.06)
       : v4.set(p.side * 0.12, hipY, hipZ);
     const hipC = hip.clone();
-    const spineFwd = walk ? 0.05 + st * 0.08 : sit ? 0.12 : bd ? 0.12 + c * 0.55 + p.side * 0.25 : 0.18 + c * 0.64 + p.lean * 0.5 + (lift ? -0.25 : 0);
+    const spineFwd = walk ? 0.05 + st * 0.08 : sit ? 0.12 + p.lean : bd ? 0.12 + c * 0.55 + p.side * 0.25 : 0.18 + c * 0.64 + p.lean * 0.5 + (lift ? -0.25 : 0);
     // torso basis (a snowboarder stands sideways: regular stance, left foot forward, chest to the toe side)
     const tw = walk ? -gs * 0.12 * st : sit ? 0 : p.twist + (bd ? -Math.PI / 2 + 0.35 : 0);
     const up = bd
