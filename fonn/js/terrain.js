@@ -2,8 +2,8 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=13';
-import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=13';
+import { PARKS } from './parks.js?v=14';
+import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=14';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
@@ -315,7 +315,7 @@ export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
   const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array(srgb ? [224, 224, 224, 255] : [128, 128, 255, 255]), 1, 1); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=13'), one('rock', 'tex/rock.jpg?v=13'), one('powder', 'tex/powder.jpg?v=13'), one('snowN', 'tex/powder_n.jpg?v=13', false), one('rockN', 'tex/rock_n.jpg?v=13', false)]);
+  return Promise.all([one('snow', 'tex/snow.jpg?v=14'), one('rock', 'tex/rock.jpg?v=14'), one('powder', 'tex/powder.jpg?v=14'), one('snowN', 'tex/powder_n.jpg?v=14', false), one('rockN', 'tex/rock_n.jpg?v=14', false)]);
 })();
 
 const SNOW_MEAN_GLSL = '#define SNOW_MEAN 0.79\n';
