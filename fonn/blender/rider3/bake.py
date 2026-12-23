@@ -35,7 +35,7 @@ hm.use_backface_culling=False
 def bake(kind,name,cs,**k):
     im=bpy.data.images.new(name,S,S); im.colorspace_settings.name=cs; t=nt.nodes.new('ShaderNodeTexImage'); t.image=im; nt.nodes.active=t; t.select=True
     bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); low.select_set(True); bpy.context.view_layer.objects.active=low
-    ext=max(o.dimensions)*(.03 if 'helmet' in src else .02); bpy.ops.object.bake(type=kind,use_selected_to_active=True,cage_extrusion=ext,max_ray_distance=ext*2.5,**k); im.pack(); return t
+    ext=max(o.dimensions)*.02; bpy.ops.object.bake(type=kind,use_selected_to_active=True,cage_extrusion=ext,max_ray_distance=ext*2.5,**k); im.pack(); return t
 sc.render.bake.use_pass_direct=False; sc.render.bake.use_pass_indirect=False; sc.render.bake.use_pass_color=True
 c=bake('DIFFUSE','c','sRGB',pass_filter={'COLOR'}); r=bake('ROUGHNESS','r','Non-Color'); nn=bake('NORMAL','n','Non-Color')
 nt.links.new(c.outputs[0],bs.inputs['Base Color']); nt.links.new(r.outputs[0],bs.inputs['Roughness']); nm=nt.nodes.new('ShaderNodeNormalMap'); nt.links.new(nn.outputs[0],nm.inputs['Color']); nt.links.new(nm.outputs[0],bs.inputs['Normal'])

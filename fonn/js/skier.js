@@ -77,10 +77,10 @@ const v3Body = Promise.all([loadBody('band'), loadGL('heads'), loadGL('gear')]).
   const pick = (sc, name) => { const m = sc.getObjectByName(name); m.updateWorldMatrix(true, false); const g = floatGeometry(m.geometry); g.applyMatrix4(m.matrixWorld); return { g, mat: m.material }; };
   const H = {};
   for (const h of ['headM', 'headW']) {
-    const { g, mat } = pick(heads, h), t = g.attributes._tuck;
-    // the same head with the hair pressed flat, for under a helmet or beanie
-    const worn = g.clone(); worn.setAttribute('position', t.clone()); g.deleteAttribute('_tuck'); worn.deleteAttribute('_tuck');
-    H[h] = { bare: g, worn, mat };
+    const { g, mat } = pick(heads, h), { _tuck, _tnor } = g.attributes;
+    // riders wear the shape with the hair pressed flat under the hat and the lower face as a cloth ski mask
+    if (_tnor) { g.setAttribute('position', _tuck); g.setAttribute('normal', _tnor); g.deleteAttribute('_tuck'); g.deleteAttribute('_tnor'); }
+    H[h] = { geo: g, mat };
   }
   const helmet = pick(gear, 'helmet'), beanie = pick(gear, 'beanie'), frame = pick(gear, 'gogFrame'), lens = pick(gear, 'gogLens');
   const strap = n => mergeGeometries([frame.g, pick(gear, n).g]);
@@ -623,7 +623,7 @@ export class Skier {
   _attachV3() {
     if (this.v3 || !V3.heads) return;
     const mesh = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = this.shadows; return m; };
-    const head = mesh(V3.heads.headM.bare, null), hat = mesh(V3.gear.helmet.g, null), gog = new THREE.Group();
+    const head = mesh(V3.heads.headM.geo, null), hat = mesh(V3.gear.helmet.g, null), gog = new THREE.Group();
     const frame = mesh(V3.gear.frameH, dye(V3.gear.frameMat)), lens = mesh(V3.gear.lens, this.mats.lens);
     gog.add(frame, lens);
     this.parts.head.add(head, hat, gog);
@@ -632,7 +632,7 @@ export class Skier {
       faces: Object.fromEntries(Object.entries(V3.heads).map(([k, h]) => [k, dye(h.mat, { skin: true })])),
       hats: { helmet: dye(V3.gear.helmet.mat), beanie: dye(V3.gear.beanie.mat) },
     };
-    this.v3.hats.helmet.roughness = 0.75;
+    Object.assign(this.v3.hats.helmet, { roughness: 0.42, roughnessMap: null, metalnessMap: null }); // the baked gloss is patchy on the back plate
     // everything the new pieces replace stays hidden for good
     const P = this.parts, old = ['torso', 'band', 'zip', 'collar', 'pelvis'];
     for (const s of ['L', 'R']) old.push(...['shoulder', 'pcuff', 'ua', 'fa', 'cuff', 'th', 'sh', 'boot'].map(n => n + s));
@@ -670,9 +670,10 @@ export class Skier {
     J.u.uA.value.set(L.jacket.color); J.u.uB.value.set(L.jacket.color2); Q.u.uC.value.set(L.pants.color);
     for (const r of new Set([J, Q])) r.setGirth(woman ? 0.92 : 1);
     const key = woman ? 'headW' : 'headM', hat = L.helmet.style === 'beanie' ? 'beanie' : 'helmet';
-    v.head.geometry = V3.heads[key].worn; v.head.material = v.faces[key];
+    v.head.geometry = V3.heads[key].geo; v.head.material = v.faces[key];
     const s = new THREE.Color(V3.heads[key].mat.userData.skin), t = new THREE.Color(L.skin);
     v.faces[key].userData.u.uA.value.setRGB(...['r', 'g', 'b'].map(k => 0.85 * (t[k] / s[k]) ** 0.75)); // eased, so the palest tone does not burn out in the sun
+    v.faces[key].userData.u.uB.value.set(L.gloves.color); // the mask matches the gloves
     v.hat.geometry = V3.gear[hat].g; v.hat.material = v.hats[hat];
     v.hats[hat].userData.u.uA.value.set(L.helmet.color);
     v.frame.geometry = hat === 'beanie' ? V3.gear.frameB : V3.gear.frameH;
@@ -816,10 +817,6 @@ export class Skier {
       P.eyes.visible = foot2 && !this.v3;
       for (const s of ['L', 'R']) { this.parts['ski' + s].visible = !foot2 && !this.isBoard; }
       this.parts.board.visible = !foot2 && this.isBoard;
-    }
-    if (this.v3) { // goggles up on the helmet in town and in the lodge, so you see who it is
-      const g = this.v3.gog, up = foot2 || lobby;
-      g.position.set(0, up ? 0.06 : 0, up ? 0.012 : 0); g.rotation.x = up ? -0.32 : 0;
     }
     // feet (ankle points) and hips
     const footY = 0.1 + p.legTuck * 0.5;

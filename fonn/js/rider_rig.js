@@ -233,6 +233,25 @@ export function dye(src, { skin = null, cloth = 0 } = {}) {
       ${skin ? 'diffuseColor.rgb *= mix(vec3(1.0), uA, min(1.0, k.r + k.b * 0.7));'
     : 'diffuseColor.rgb = mix(diffuseColor.rgb, (uA * k.r + uB * k.g + uC * k.b) / max(0.01, k.r + k.g + k.b) * diffuseColor.r * 2.0, kw);'}`);
   };
+  if (skin) {
+    // the ski mask: cloth below a line that runs under the goggles and dips below the ears, with a fine rib, a hemmed edge and no face details
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = sh => {
+      base(sh);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHead;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHead = position;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHead;')
+        .replace('#include <map_fragment>', `float an = atan(abs(vHead.x), vHead.z + 0.012), edge = 0.02 - 0.056 * smoothstep(1.1, 1.55, an) - vHead.y;
+      float cloth = smoothstep(0.0, max(fwidth(edge), 0.0004), edge);
+      #include <map_fragment>`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      float rib = sin(an * 170.0), fade = clamp(1.0 - fwidth(an) * 60.0, 0.0, 1.0);
+      float hem = 1.0 - 0.45 * exp(-pow((edge - 0.008) / 0.0007, 2.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, uB * (1.0 + 0.16 * rib * fade) * hem + 0.004, cloth);
+      roughnessFactor = mix(roughnessFactor, 0.92, cloth);`)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, cloth));');
+    };
+  }
   m.customProgramCacheKey = () => skin ? 'fonn-skin-v3' : 'fonn-dye-v3';
   m.userData = { u };
   return m;
