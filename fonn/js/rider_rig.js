@@ -120,3 +120,120 @@ export function recolour(mesh, maskTex, { main, band = main, trim = '#252528' })
   mesh.material.customProgramCacheKey = () => 'fonn-cloth-v2';
   return u;
 }
+
+// ------------------------------------------------------------------ v3: the photoreal riders (models/rider/*.glb)
+// Clothes and boots from Higgsfield image-to-3D, cut and re-dyed by fonn/blender/rider3/body.mjs. The skeleton is flat: 19 bones,
+// all children of one node, each with no rotation in the bind pose, so a bone's matrix is simply (how its joint frame moved
+// since the bind pose) x (its rest position). One rig drives a jacket, a pair of pants with boots, or both.
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+
+export class RiderBodyV3 {
+  /** scene: a clone of a body model; joints: its rest joint positions (extras of the 'rider' node) */
+  constructor(scene, joints) {
+    this.root = scene;
+    const J = this.J = {};
+    for (const [k, p] of Object.entries(joints)) J[k] = V(...p);
+    this.bones = {};
+    scene.traverse(o => {
+      if (o.isSkinnedMesh) { o.frustumCulled = false; this[o.name] = o; }   // this.jacket, this.pants
+      if (o.isBone) { this.bones[o.name] = o; o.matrixAutoUpdate = false; }
+    });
+    // the game's hip centre sits 5 cm over the hip joints and the shoulders 56 cm over it; the models are a little shorter
+    this.hipY = J.LeftUpLeg.y + 0.05;
+    this.shX = J.LeftArm.x;
+    this.up = 0.56 - (J.LeftArm.y - this.hipY);
+    this.bind = {};
+    for (const [S, side, s] of [['L', 'Left', 1], ['R', 'Right', -1]]) {
+      const arm = J[side + 'Arm'], fore = J[side + 'ForeArm'], hand = J[side + 'Hand'], hip = J[side + 'UpLeg'], knee = J[side + 'Leg'], foot = J[side + 'Foot'], toe = J[side + 'ToeBase'];
+      const ankle = knee.clone().lerp(foot, (knee.y - 0.1) / (knee.y - foot.y));   // the game's ankle is 10 cm over the sole
+      const pair = (a, m, e, pole, l1, l2, n1, n2, k1, k2) => {
+        const h = V().crossVectors(V().subVectors(e, a).normalize(), pole);
+        for (const [k, name, p, q, len] of [[k1, n1, a, m, l1], [k2, n2, m, e, l2]]) {
+          const d = V().subVectors(q, p), L = d.length();
+          this.bind[k + S] = { bone: this.bones[side + name], at: p, inv: limbQ(d, h).invert(), axis: d.clone().divideScalar(L), stretch: len / L };
+        }
+      };
+      pair(arm, fore, hand, V(s * 0.5, -0.4, -0.8), 0.29, 0.27, 'Arm', 'ForeArm', 'ua', 'fa');
+      pair(hip, knee, ankle, V(s * 0.12, 0, 1), 0.46, 0.44, 'UpLeg', 'Leg', 'th', 'sh');
+      this.bind['foot' + S] = { bone: this.bones[side + 'Foot'], at: V(ankle.x, 0, ankle.z), yaw: new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), -Math.atan2(toe.x - foot.x, toe.z - foot.z)) };
+    }
+    this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._qT = new THREE.Quaternion(); this._qL = new THREE.Quaternion();
+    this._h = V(); this._d = V(); this._hip = V(); this._S = new THREE.Matrix4(); this._one = V(1, 1, 1);
+    this.dq = {};
+    this.girth = 1;
+    this.setGirth(1);
+  }
+
+  /** a slimmer build: limbs and chest scaled across, not along */
+  setGirth(k) {
+    this.girth = k;
+    for (const b of Object.values(this.bind)) {
+      if (!b.axis) continue;
+      // scale = k across the limb, stretch along it, about the joint; then the bone's own rest position
+      const { x, y, z } = b.axis, e = b.stretch - k;
+      b.fit = new THREE.Matrix4().set(k + e * x * x, e * x * y, e * x * z, 0, e * x * y, k + e * y * y, e * y * z, 0, e * x * z, e * y * z, k + e * z * z, 0, 0, 0, 0, 1);
+      b.fit.multiply(new THREE.Matrix4().makeTranslation(V().subVectors(this.J[b.bone.name], b.at)));
+    }
+  }
+
+  torso(hip, q) { this._hip.copy(hip); this._qT.copy(q); }
+
+  limb(upper, lower, side, A, mid, end, pole) {
+    const h = this._h.crossVectors(this._d.subVectors(end, A).normalize(), pole);
+    for (const [k, p, q] of [[upper + side, A, mid], [lower + side, mid, end]]) {
+      const b = this.bind[k];
+      limbQ(this._d.subVectors(q, p), h, this._q).multiply(b.inv);
+      (this.dq[k] ||= new THREE.Quaternion()).copy(this._q);
+      b.bone.matrix.compose(p, this._q, this._one).multiply(b.fit);
+      b.bone.matrixWorldNeedsUpdate = true;
+    }
+  }
+
+  /** pos: the sole under the ankle; q: the boot's turn */
+  foot(side, pos, q) {
+    const b = this.bind['foot' + side];
+    b.bone.matrix.compose(pos, this._q.copy(q).multiply(b.yaw), this._one).multiply(this._S.makeTranslation(this._d.subVectors(this.J[b.bone.name], b.at)));
+    b.bone.matrixWorldNeedsUpdate = true;
+  }
+
+  /** hips, spine and neck: after the legs. The pelvis turns part of the way with the thighs, the belly in between */
+  spine(headQ) {
+    const J = this.J, k = this.girth, legs = this._qL.copy(this.dq.thL).slerp(this.dq.thR, 0.5), z0 = J.LeftArm.z;
+    const put = (name, t, up, w, toHead = 0) => {
+      const b = this.bones[name], j = J[name], q = this._q2.copy(this._qT);
+      if (t) q.slerp(legs, t); else if (toHead) q.slerp(headQ, toHead);
+      const z = -J.Hips.z + (J.Hips.z - z0) * up;
+      const at = toHead ? this._d.set(j.x * w, j.y - this.hipY + this.up, j.z + z).applyQuaternion(this._qT).add(this._hip) : this._d.set(0, 0, 0);
+      if (toHead) b.matrix.compose(at, q, this._h.set(w, 1, w));
+      else b.matrix.compose(this._hip, q, this._h.set(w, 1, w)).multiply(this._S.makeTranslation(j.x, j.y - this.hipY + this.up * up, j.z + z));
+      b.matrixWorldNeedsUpdate = true;
+    };
+    const chest = 1 - (1 - k) * 0.8, waist = 1 - (1 - k), seat = waist;
+    put('Hips', 0.2, 0, seat); put('Spine02', 0.12, 0.35, waist); put('Spine01', 0.03, 0.75, (waist + chest) / 2); put('Spine', 0, 1, chest);
+    put('LeftShoulder', 0, 1, chest); put('RightShoulder', 0, 1, chest);
+    put('neck', 0, 1, chest, 0.45);
+  }
+}
+
+/** Colours for the v3 models. The base texture is neutral where cloth can be dyed (0.5 = the plain colour, folds darker or lighter);
+ * the mask, stored in the emissive slot, says what each spot is: R = main, G = second colour, B = pants (or lips and lids on a face). */
+export function dye(src, { skin = null, cloth = 0 } = {}) {
+  const m = src.clone();
+  const mask = src.userData.mask || (src.userData.mask = src.emissiveMap);
+  mask.colorSpace = THREE.NoColorSpace;
+  m.emissiveMap = null; m.emissive.set(0);
+  const u = { uMask: { value: mask }, uA: { value: new THREE.Color('#888') }, uB: { value: new THREE.Color('#888') }, uC: { value: new THREE.Color('#888') }, uCloth: { value: new THREE.Vector2(cloth, cloth) } };
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uMask; uniform vec3 uA, uB, uC; uniform vec2 uCloth;')
+      // woven cloth is duller than the glossy plastic the picture-to-3D models come with (x: jacket, y: pants)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (uCloth.x > 0.0) roughnessFactor = mix(max(roughnessFactor, 0.6), k.b > 0.5 ? uCloth.y : uCloth.x, kw);')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 k = texture2D(uMask, vMapUv).rgb; float kw = min(1.0, k.r + k.g + k.b);
+      ${skin ? 'diffuseColor.rgb *= mix(vec3(1.0), uA, min(1.0, k.r + k.b * 0.7));'
+    : 'diffuseColor.rgb = mix(diffuseColor.rgb, (uA * k.r + uB * k.g + uC * k.b) / max(0.01, k.r + k.g + k.b) * diffuseColor.r * 2.0, kw);'}`);
+  };
+  m.customProgramCacheKey = () => skin ? 'fonn-skin-v3' : 'fonn-dye-v3';
+  m.userData = { u };
+  return m;
+}

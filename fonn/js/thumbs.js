@@ -1,7 +1,7 @@
 // Product shots for the shop and locker: the rider rendered in a small studio, cached as images.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Skier } from './skier.js?v=14';
+import { Skier, lookReady } from './skier.js?v=15';
 
 export class Thumbs {
   constructor(w = 300, h = 250) {
@@ -33,22 +33,25 @@ export class Thumbs {
     this.scene.add(this.sk.root);
     this.cam = new THREE.PerspectiveCamera(26, this.w / this.h, 0.1, 50);
   }
-  /** a data URL of the rider wearing `look`; framing: 'body' or 'skis' */
+  /** a data URL of the rider wearing `look`; framing: 'body', 'skis' or 'face' */
   get(key, look, framing = 'body') {
     if (this.cache.has(key)) return Promise.resolve(this.cache.get(key));
-    return new Promise(res => { this.queue.push({ key, look, framing, res }); this._pump(); });
+    return new Promise(res => { this.queue[framing === 'face' ? 'unshift' : 'push']({ key, look, framing, res }); this._pump(); });
   }
   _pump() {
     if (this._busy) return;
     this._busy = true;
-    const step = () => {
+    const step = async () => {
       const job = this.queue.shift();
       if (!job) { this._busy = false; return; }
       if (this.cache.has(job.key)) { job.res(this.cache.get(job.key)); requestAnimationFrame(step); return; }
+      await lookReady(job.look);
       this._init();
       this.sk.setLook(job.look);
+      this.sk.update(0, true);
       this.sk.root.rotation.y = job.framing === 'skis' ? -0.9 : -0.42;
       if (job.framing === 'skis') { this.cam.position.set(-0.2, 1.0, 3.3); this.cam.lookAt(-0.35, 0.92, 0); }
+      else if (job.framing === 'face') { this.cam.position.set(0.12, 1.8, 1.15); this.cam.lookAt(0, 1.74, 0); }
       else { this.cam.position.set(0.1, 1.1, 5.4); this.cam.lookAt(-0.05, 0.86, 0); }
       this.r.render(this.scene, this.cam);
       const url = this.r.domElement.toDataURL('image/png');
