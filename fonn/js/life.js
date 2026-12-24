@@ -3,9 +3,9 @@
 // figure's coat colour is its instance colour), so the whole crowd costs six draw calls however many there are.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=14';
-import { height, centerX } from './terrain.js?v=14';
-import { rng } from './util.js?v=14';
+import { PARKS } from './parks.js?v=15';
+import { height, centerX } from './terrain.js?v=15';
+import { rng } from './util.js?v=15';
 
 const COATS = ['#c8432f', '#e39961', '#2f6fae', '#3f7d55', '#e8e2d6', '#24262c', '#d6b23a', '#7a3d8c', '#5b8fc7', '#9b2d24', '#f08a2e', '#4a5560'];
 const SKIN = ['#f1c7a8', '#d9a383', '#b57b58', '#8a5a3c', '#f4d2bc'];
