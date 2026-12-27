@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=16';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=16';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=17';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=17';
 
 const G = 9.81;
 /** seconds of holding jump to load the biggest pop; the meter stops there */
@@ -392,7 +392,7 @@ export class Rider {
     }
     this.pos.y = h;
     const yawLim = sp < 9 || n.y < 0.8 ? 1.25 : 0.95;
-    if (aUp > 1.1 || aYaw > yawLim || impact > 17) { this.bail(aUp > 1.1 ? 'Over-rotated' : aYaw > yawLim ? 'Landed sideways' : 'Too much air'); return; }
+    if (aUp > 1.1 || aYaw > yawLim) { this.bail(aUp > 1.1 ? 'Over-rotated' : 'Landed sideways'); return; } // height alone never makes you fall
     const sketchy = aUp > 0.5 || aYaw > 0.5 || impact > 12;
     v.addScaledVector(n, -v.dot(n));
     if (sketchy) v.multiplyScalar(0.72);

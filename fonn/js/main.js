@@ -1,26 +1,26 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=16';
-import { Atmos } from './atmos.js?v=16';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
-import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
-import { Gates } from './gates.js?v=16';
-import { Life } from './life.js?v=16';
-import { PoolGame } from './pool.js?v=16';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=16';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=16';
-import { Rider } from './rider.js?v=16';
-import { Tracks, Spray, Snowfall } from './fx.js?v=16';
-import { Input } from './input.js?v=16';
-import { Sound } from './audio.js?v=16';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=16';
-import { Account } from './account.js?v=16';
-import { Board } from './board.js?v=16';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=16';
-import { Thumbs } from './thumbs.js?v=16';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=16';
+import { PARKS, SUMMIT } from './parks.js?v=17';
+import { Atmos } from './atmos.js?v=17';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=17';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=17';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=17';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=17';
+import { Gates } from './gates.js?v=17';
+import { Life } from './life.js?v=17';
+import { PoolGame } from './pool.js?v=17';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=17';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=17';
+import { Rider } from './rider.js?v=17';
+import { Tracks, Spray, Snowfall } from './fx.js?v=17';
+import { Input } from './input.js?v=17';
+import { Sound } from './audio.js?v=17';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=17';
+import { Account } from './account.js?v=17';
+import { Board } from './board.js?v=17';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=17';
+import { Thumbs } from './thumbs.js?v=17';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=17';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -303,7 +303,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=16').then(tpls => {
+  loadPeople('?v=17').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
