@@ -50,7 +50,7 @@ export class Playlist {
     this._play();
     this._emit();
   }
-  _load() { this.el.src = `audio/${this.track.id}.mp3?v=16`; }
+  _load() { this.el.src = `audio/${this.track.id}.mp3?v=17`; }
   _play() {
     if (!this.on || !this.ready || document.hidden) return;
     if (!this.el.getAttribute('src')) this._load();

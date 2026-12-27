@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PARKS } from './parks.js?v=16';
-import { floatGeometry } from './skier.js?v=16';
-import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, valleyMist } from './skyline.js?v=16';
+import { PARKS } from './parks.js?v=17';
+import { floatGeometry } from './skier.js?v=17';
+import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, valleyMist } from './skyline.js?v=17';
 export { lightSky, skylineReady, makeSkyline, placeSkyline };
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T, SHADE, MIST_GLSL, outerY } from './terrain.js?v=16';
-import { rng, clamp, smooth, lerp } from './util.js?v=16';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T, SHADE, MIST_GLSL, outerY } from './terrain.js?v=17';
+import { rng, clamp, smooth, lerp } from './util.js?v=17';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -90,7 +90,7 @@ export function makeLights(scene, quality) {
 // ------------------------------------------------------------------ backdrop
 // The horizon is the photoreal skyline (skyline.js); close by, basalt crags and boulders stand on the steep ground.
 export const ROCKS = []; // { x, z, r2 }: the forest keeps clear of the crags
-const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=16`).catch(e => { console.warn(n, e); return null; });
+const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=17`).catch(e => { console.warn(n, e); return null; });
 export const backdropReady = Promise.all([skylineReady, glb('basalt')]);
 
 function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
@@ -317,8 +317,8 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 // with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
 const NEAR = { geos: null, mat: null };
 export const treesReady = Promise.all([
-  new GLTFLoader().loadAsync('models/trees.glb?v=16'),
-  new THREE.TextureLoader().loadAsync('tex/branches2.webp?v=16'),
+  new GLTFLoader().loadAsync('models/trees.glb?v=17'),
+  new THREE.TextureLoader().loadAsync('tex/branches2.webp?v=17'),
 ]).then(([gl, tex]) => {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
@@ -355,7 +355,7 @@ function foliageNormals(g) {
 // ground's shade map (terrain.js SHADE) for the long shadows farther off.
 const CARD_H = 10.6;  // metres, for a tree of scale 1
 const CARDS = { tex: null };
-export const cardsReady = new THREE.TextureLoader().loadAsync('tex/treecards.webp?v=16').then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CARDS.tex = t; }).catch(e => console.warn('treecards', e));
+export const cardsReady = new THREE.TextureLoader().loadAsync('tex/treecards.webp?v=17').then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CARDS.tex = t; }).catch(e => console.warn('treecards', e));
 
 export const cardsOK = () => !!CARDS.tex;
 export function cardMeshes(scene, list, quality) {
@@ -550,7 +550,7 @@ export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat
   return t;
 }
 export function woodTexture(base = '#5a3b28') {
-  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=16', { tint: base });
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=17', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -665,7 +665,7 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=16', { srgb: false }), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=17', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];
@@ -682,7 +682,7 @@ let SWISS = null;
 export function swissMats() {
   if (SWISS) return SWISS;
   SWISS = {
-    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=16'), normalMap: photoTexture('tex/wood_n.jpg?v=16', { srgb: false }), vertexColors: true, roughness: 0.86 }),
+    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=17'), normalMap: photoTexture('tex/wood_n.jpg?v=17', { srgb: false }), vertexColors: true, roughness: 0.86 }),
     paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
     snow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x141a22, emissive: 0xffa24a, emissiveIntensity: 0.03, roughness: 0.08, metalness: 0.3 }),
