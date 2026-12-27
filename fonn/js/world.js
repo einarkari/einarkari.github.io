@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PARKS } from './parks.js?v=16';
 import { floatGeometry } from './skier.js?v=16';
-import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, skyHorizon } from './skyline.js?v=16';
+import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, valleyMist } from './skyline.js?v=16';
 export { lightSky, skylineReady, makeSkyline, placeSkyline };
 import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T, SHADE, MIST_GLSL, outerY } from './terrain.js?v=16';
 import { rng, clamp, smooth, lerp } from './util.js?v=16';
@@ -340,7 +340,7 @@ function foliageNormals(g) {
   const p = g.attributes.position, uv = g.attributes.uv, n = g.attributes.normal;
   let top = 0; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
   for (let i = 0; i < p.count; i++) {
-    if (uv.getY(i) < 0.13) continue; // bark
+    if (uv.getY(i) < 0.13) { if (p.getY(i) > top * 0.3) { p.setX(i, p.getX(i) * 0.25); p.setZ(i, p.getZ(i) * 0.25); } continue; } // bark, slim up in the crown so it doesn't show as a bare pole
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z) || 1;
     const out = new THREE.Vector3(x / r, 0.25 + 0.9 * (y / top), z / r).normalize();
     n.setXYZ(i, out.x, out.y, out.z);
@@ -349,7 +349,7 @@ function foliageNormals(g) {
 }
 
 // ------------------------------------------------------------------ photo trees
-// All but the closest trees are photographed spruces (tex/treecards.webp, four snow-laden trees cut out of a picture made
+// Every tree of the forest is a photographed spruce (tex/treecards.webp, four snow-laden trees cut out of a picture made
 // with Higgsfield): one upright card each that turns to face the camera, lit as if it were round. Two triangles a tree, so
 // the forest can be dense and still cheap. They cast real shadows near the rider, and all of them are painted into the
 // ground's shade map (terrain.js SHADE) for the long shadows farther off.
@@ -357,7 +357,7 @@ const CARD_H = 10.6;  // metres, for a tree of scale 1
 const CARDS = { tex: null };
 export const cardsReady = new THREE.TextureLoader().loadAsync('tex/treecards.webp?v=16').then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CARDS.tex = t; }).catch(e => console.warn('treecards', e));
 
-function cardMeshes(scene, list, quality, near) {
+function cardMeshes(scene, list, quality) {
   const g = new THREE.InstancedBufferGeometry();
   const q = new THREE.PlaneGeometry(1, 1); q.translate(0, 0.5, 0);
   g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('normal', q.attributes.normal); g.setAttribute('uv', q.attributes.uv);
@@ -366,8 +366,8 @@ function cardMeshes(scene, list, quality, near) {
   g.setAttribute('aT', new THREE.InstancedBufferAttribute(T, 4));
   g.setAttribute('aV', new THREE.InstancedBufferAttribute(V, 3));
   g.instanceCount = list.length;
-  const uni = { uNear: { value: near }, uSunDir: { value: SUN_DIR }, uMist: { value: skyHorizon } };
-  const head = 'attribute vec4 aT;\nattribute vec3 aV;\nuniform float uNear;\nuniform vec3 uSunDir;\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\n';
+  const uni = { uSunDir: { value: SUN_DIR }, uMist: { value: valleyMist } };
+  const head = 'attribute vec4 aT;\nattribute vec3 aV;\nuniform vec3 uSunDir;\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\n';
   const uvs = '#include <uv_vertex>\nvMapUv = vec2((0.5 + (uv.x - 0.5) * sign(aV.y) + aV.x) / 4.0, uv.y); vTy = uv.y; vTint = aV.z;';
   const aaAlpha = quality !== 'low';
   const mat = new THREE.MeshLambertMaterial({ map: CARDS.tex, alphaTest: 0.42, alphaToCoverage: aaAlpha, shadowSide: THREE.DoubleSide });
@@ -382,7 +382,9 @@ function cardMeshes(scene, list, quality, near) {
       .replace('#include <beginnormal_vertex>', `vec2 toC = cameraPosition.xz - aT.xz; float dC = max(length(toC), 0.01); toC /= dC;
         vec3 right = vec3(toC.y, 0.0, -toC.x);
         vec3 objectNormal = normalize(right * position.x * 1.5 + vec3(toC.x, 0.0, toC.y) * 0.3 + vec3(0.0, 0.8, 0.0));`)
-      .replace('#include <begin_vertex>', 'vec3 transformed = aT.xyz + right * position.x * abs(aV.y) + vec3(0.0, position.y * aT.w, 0.0);\n if (dC < uNear) transformed = vec3(0.0, -1e5, 0.0);\n vCp = aT.xyz;');
+      .replace('#include <begin_vertex>', `float gr = smoothstep(140.0, 800.0, dC); // far off each card stands for a small group, so the forest closes up
+        vec3 transformed = aT.xyz + right * position.x * abs(aV.y) * (1.0 + 1.1 * gr) + vec3(0.0, position.y * aT.w * (1.0 + 0.3 * gr), 0.0);
+        vCp = aT.xyz;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\nuniform vec3 uMist;')
       .replace('#include <fog_fragment>', '#include <fog_fragment>\n' + MIST_GLSL('vCp'))
       .replace('#include <map_fragment>', alpha + `
@@ -390,7 +392,9 @@ function cardMeshes(scene, list, quality, near) {
         // brighter snow on the boughs, and rime that whitens the whole tree a little; far off the two blur together
         float sn = smoothstep(0.16, 0.5, diffuseColor.g);
         diffuseColor.rgb = mix(diffuseColor.rgb * 1.12, vec3(0.95, 0.97, 1.0), 0.7 * sn);
-        { vec2 fx = fwidth(vMapUv) * vec2(2048.0, 1024.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.41, 0.45), 0.3 * smoothstep(6.0, 28.0, max(fx.x, fx.y))); }`);
+        { vec2 fx = fwidth(vMapUv) * vec2(2048.0, 1024.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.41, 0.45), 0.3 * smoothstep(6.0, 28.0, max(fx.x, fx.y))); }`)
+      // light comes through and round a crown, so the shaded side is blue-grey, never black
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 1.45;');
   };
   mat.customProgramCacheKey = () => 'fonn-cards';
   const m = new THREE.Mesh(g, mat);
@@ -439,23 +443,13 @@ export function buildForest(scene, quality, grid) {
   const count = { low: 7500, medium: 12000, high: 17000, ultra: 22000 }[quality] || 14000;
   const outerN = { low: 3500, medium: 6000, high: 9000, ultra: 12000 }[quality] || 6000;
   const r = rng(1234);
-  // only the trees right beside the rider are the full branch-by-branch model
-  const near = { low: 16, medium: 24, high: 30, ultra: 40 }[quality] || 26;
   const cards = [];
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const liftClear = (x, z) => PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 9 && z > pk.z0 - 25 && z < pk.z1 + 25);
-  const cells = new Map(), CELL = 32;
   const plant = (x, z, y, sc, solid) => {
-    const v = r() < 0.4 ? 1 : 0, h = CARD_H * sc * (0.95 + r() * 0.35);
-    const t = { x, z, y: y - 0.09 * h, h, w: h * (0.5 + r() * 0.1) * (r() < 0.5 ? -1 : 1), v: Math.floor(r() * 4), tint: 0.9 + r() * 0.2, gv: v, e: null };
+    const h = CARD_H * sc * (0.95 + r() * 0.35);
+    const t = { x, z, y: y - 0.09 * h, h, w: h * (0.5 + r() * 0.1) * (r() < 0.5 ? -1 : 1), v: Math.floor(r() * 4), tint: 0.9 + r() * 0.2 };
     cards.push(t);
-    if (!solid) return;
-    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, r() * 6.28);
-    const hs = h / CARD_H; s.set(hs, hs, hs);
-    t.e = m.compose(p.set(x, y - 0.3, z), q, s).elements.slice();
-    grid.add(x, z, 0.55 * sc);
-    const key = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
-    (cells.get(key) || cells.set(key, []).get(key)).push(t);
+    if (solid) grid.add(x, z, 0.55 * sc);
   };
   const free = (x, z) => {
     const pa = parkAt(x, z);
@@ -506,28 +500,14 @@ export function buildForest(scene, quality, grid) {
     if (y < -60 || r() < smooth(380, 620, y)) continue;
     plant(x, z, y, 0.9 + r() * 0.8, false); k++;
   }
-  if (CARDS.tex) cardMeshes(scene, cards, quality, near);
-  const mat = NEAR.geos ? NEAR.mat : treeMaterial();
-  const meshes = [0, 1].map(v => {
-    const im = new THREE.InstancedMesh(NEAR.geos ? NEAR.geos[v] : pineGeometry(1, false, v), mat, 260);
-    im.frustumCulled = false; im.castShadow = false; im.receiveShadow = false; im.count = 0;
-    scene.add(im);
-    return im;
-  });
-  let lx = 1e9, lz = 1e9;
-  const R2 = (near + 5) ** 2;
-  const update = (cam, force) => {
-    const cx = cam.position.x, cz = cam.position.z;
-    if (!force && (cx - lx) ** 2 + (cz - lz) ** 2 < 16) return;
-    lx = cx; lz = cz;
-    const k = [0, 0], a = Math.ceil((near + 5) / CELL), ci = Math.floor(cx / CELL), cj = Math.floor(cz / CELL);
-    for (let i = -a; i <= a; i++) for (let j = -a; j <= a; j++) {
-      const c = cells.get((ci + i) + ',' + (cj + j));
-      if (c) for (const t of c) if ((t.x - cx) ** 2 + (t.z - cz) ** 2 < R2 && k[t.gv] < 260) meshes[t.gv].instanceMatrix.array.set(t.e, k[t.gv]++ * 16);
-    }
-    meshes.forEach((im, v) => { im.count = k[v]; im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, Math.max(1, k[v]) * 16); im.instanceMatrix.needsUpdate = true; });
-  };
+  if (CARDS.tex) cardMeshes(scene, cards, quality);
+  else { // the photo did not load: plain procedural pines, so no tree is ever solid but invisible
+    const im = new THREE.InstancedMesh(pineGeometry(1, true, 0), treeMaterial(), cards.length), M = new THREE.Matrix4();
+    cards.forEach((t, i) => im.setMatrixAt(i, M.makeScale(t.h / CARD_H, t.h / CARD_H, t.h / CARD_H).setPosition(t.x, t.y, t.z)));
+    im.frustumCulled = false; scene.add(im);
+  }
   // birches around the jib garden
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const jib = PARKS.find(pk => pk.id === 'jib');
   const bc = 260;
   const birch = new THREE.InstancedMesh(birchGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), bc);
@@ -547,7 +527,7 @@ export function buildForest(scene, quality, grid) {
   birch.instanceMatrix.needsUpdate = true;
   birch.computeBoundingSphere();
   scene.add(birch);
-  return { meshes, birch, update, near, count: cards.length };
+  return { birch, count: cards.length };
 }
 
 // ------------------------------------------------------------------ textures for buildings and signs
@@ -914,11 +894,11 @@ function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
   mesh.receiveShadow = true; mesh.castShadow = true;
   // dye line across the lip, the way park crews mark it
   const lipY = profile(p, f.s + f.L) + f.hk;
-  const dye = new THREE.Mesh(new THREE.BoxGeometry(f.W - 0.4, 0.03, 0.25), dyeMat);
+  const dye = new THREE.Mesh(new THREE.BoxGeometry(f.W - 0.4, 0.03, 0.25));
   const ang = Math.atan2(profile(p, f.s + f.L) - profile(p, f.s + f.L + 1), 1);
   dye.position.set(cx0 + f.d, lipY + 0.005, p.z0 + f.s + f.L - 0.14);
   dye.rotation.x = -(f.theta * Math.PI / 180 - ang) ;
-  const grp = new THREE.Group(); grp.add(mesh, dye);
+  const grp = new THREE.Group(), lines = [dye]; grp.add(mesh);
   // and down both edges of the take-off, so its shape reads from far up the run
   const ep = [], ei = [], en = 14;
   for (const sd of [-1, 1]) for (let i = 0; i <= en; i++) {
@@ -928,14 +908,16 @@ function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
   }
   const eg = new THREE.BufferGeometry();
   eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3)); eg.setIndex(ei); eg.computeVertexNormals();
-  grp.add(new THREE.Mesh(eg, dyeMat));
-  if (!knuckle) return grp;
-  // knuckle line
-  const ks = f.s + f.L + f.gap;
-  const kn = new THREE.Mesh(new THREE.BoxGeometry(f.Wd - 1, 0.02, 0.35), dyeMat);
-  kn.position.set(cx0 + f.d, height(cx0 + f.d, p.z0 + ks) + 0.02, p.z0 + ks);
-  kn.rotation.x = Math.atan2(height(cx0 + f.d, p.z0 + ks + 0.5) - height(cx0 + f.d, p.z0 + ks - 0.5), 1);
-  grp.add(kn);
+  lines.push(new THREE.Mesh(eg));
+  if (knuckle) { // knuckle line
+    const ks = f.s + f.L + f.gap;
+    const kn = new THREE.Mesh(new THREE.BoxGeometry(f.Wd - 1, 0.02, 0.35));
+    kn.position.set(cx0 + f.d, height(cx0 + f.d, p.z0 + ks) + 0.02, p.z0 + ks);
+    kn.rotation.x = Math.atan2(height(cx0 + f.d, p.z0 + ks + 0.5) - height(cx0 + f.d, p.z0 + ks - 0.5), 1);
+    lines.push(kn);
+  }
+  // all the dye on one jump is one draw call
+  grp.add(new THREE.Mesh(mergeGeometries(lines.map(m => { m.updateMatrix(); m.geometry.deleteAttribute('uv'); return m.geometry.applyMatrix4(m.matrix); })), dyeMat));
   return grp;
 }
 
@@ -982,11 +964,9 @@ function startGate(p, scene) {
   const g = new THREE.Group();
   const y = profile(p, 1.5);
   const postM = new THREE.MeshStandardMaterial({ color: 0x1b1e25, roughness: 0.5, metalness: 0.4 });
-  const w = Math.min(16, p.hw * 0.9);
+  const w = Math.min(16, p.hw * 0.9), posts = [], flags = []; // merged: three draw calls for the whole start
   for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 5.4, 10), postM);
-    post.position.set(centerX(p, p.z0 + 1.5) + sx * w / 2, y + 2.4, p.z0 + 1.5); post.castShadow = true;
-    g.add(post);
+    posts.push(new THREE.CylinderGeometry(0.15, 0.18, 5.4, 10).translate(centerX(p, p.z0 + 1.5) + sx * w / 2, y + 2.4, p.z0 + 1.5));
   }
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4.6), new THREE.MeshStandardMaterial({ map: signTexture(p.name, p.sub + ' · ' + p.level, p.color), roughness: 0.7, side: THREE.DoubleSide }));
   banner.position.set(centerX(p, p.z0 + 1.5), y + 4.6, p.z0 + 1.5);
@@ -997,12 +977,11 @@ function startGate(p, scene) {
   for (let i = 0; i < 6; i++) for (const sx of [-1, 1]) {
     const z = p.z0 + 14 + i * 14, x = centerX(p, z) + sx * (p.hw - 1.5);
     const gy = height(x, z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 6), postM);
-    pole.position.set(x, gy + 0.9, z);
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.4), fm);
-    flag.position.set(x - sx * 0.28, gy + 1.55, z); flag.rotation.y = Math.PI / 2;
-    g.add(pole, flag);
+    posts.push(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 6).translate(x, gy + 0.9, z));
+    flags.push(new THREE.PlaneGeometry(0.55, 0.4).rotateY(Math.PI / 2).translate(x - sx * 0.28, gy + 1.55, z));
   }
+  const pm = new THREE.Mesh(mergeGeometries(posts), postM); pm.castShadow = true;
+  g.add(pm, new THREE.Mesh(mergeGeometries(flags), fm));
   scene.add(g);
 }
 

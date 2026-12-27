@@ -826,7 +826,7 @@ function showParks() {
   renderPinfo();
   aerialT = 0;
 }
-$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.00016; me.root.visible = true; showMenu('home'); };
+$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.0003; me.root.visible = true; showMenu('home'); };
 function parkAnchor(p) {
   if (p.id === 'summit') return new THREE.Vector3(SUMMIT.x, natural(SUMMIT.x, SUMMIT.z) + 30, SUMMIT.z);
   const s = p.L * ({ plumb: 0.5, bigair: 0.25, pipe: 0.4, slope: 0.3, jib: 0.4, yard: 0.4 }[p.id] || 0.35);
@@ -942,13 +942,13 @@ function goRide(parkId) {
   townReturn = null;
   fadeThen(() => {
     leaveTownMode();
-    W.scene.fog.density = 0.00016;
+    W.scene.fog.density = 0.0003;
     me.root.visible = true;
     me.setLook(career.look());
     (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
     spawnAt(p);
     placeChase(true);
-    combo = null; run = null;
+    combo = null; run = null; gateRow = 0; cullT = 0;
     state = 'ride'; leaveMap();
     paused = false;
     input.enabled = true;
@@ -969,7 +969,7 @@ function fadeThen(fn) {
 function respawn() {
   const p = parkById(rideParkId);
   bankCombo();
-  run = null;
+  run = null; gateRow = 0;
   fadeThen(() => { spawnAt(p); placeChase(true); $('summary').hidden = true; $('liftui').hidden = true; });
 }
 
@@ -1048,7 +1048,7 @@ function onBail(why, info = {}) {
   career.data.stats.bails++;
   if (combo) showTrick({ n: 'Bail!', p: why ? why : 'Combo lost', c: combo ? `${fmtInt(combo.pts)} lost` : '' }, true);
   else showTrick({ n: 'Bail!', p: why || '', c: '' }, true);
-  combo = null;
+  combo = null; gateRow = 0;
   party.sendEvent({ k: 'bail' });
 }
 function onLiftEnd(L) {
@@ -1234,7 +1234,7 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) W.camera.position.copy(_cv); else W.camera.position.lerp(_cv, 1 - Math.exp(-7 * dt));
   const cg = height(W.camera.position.x, W.camera.position.z) + 0.8;
   if (W.camera.position.y < cg) W.camera.position.y = cg;
-  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 0.9, rider.pos.z + Math.cos(chaseYaw) * 1.7);
+  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 1.25, rider.pos.z + Math.cos(chaseYaw) * 1.7);
   W.camera.lookAt(_ct);
   // lean a little with the rider in a carved turn
   camRoll = damp(camRoll, rider.state === 'ground' ? rider.edge * Math.min(1, sp / 12) * 0.07 : 0, 5, dt || 0.016);
@@ -1409,7 +1409,7 @@ function enterTown(at = null) {
     townCam(true);
     state = 'town'; leaveMap();
     paused = false;
-    W.scene.fog.density = 0.00016;
+    W.scene.fog.density = 0.0003;
     input.enabled = true;
     input.clearHits();
     $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
@@ -1827,7 +1827,7 @@ function loop(now) {
   if (atmos && outside) {
     atmos.update(W.camera.position, { mapView: state === 'parks' });
     if (gates) gates.update(performance.now() / 1000);
-    const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
+    const lk = 1 - 0.7 * atmos.night - 0.45 * atmos.low - 0.12 * (1 - atmos.day) * (1 - atmos.night);
     tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
     if (fences) fences.lamps.color.set(0x8a8f96).lerp(new THREE.Color(0xfff1c8), atmos.night).multiplyScalar(1 + atmos.night * 1.5);
     wxT -= dt; if (wxT < 0) { wxT = 1; const el = $('hudWx'); if (el) el.textContent = atmos.label(); }
@@ -1836,7 +1836,6 @@ function loop(now) {
   if (cullT < 0 && terrain && outside) {
     cullT = 0.2;
     terrain.lod(W.camera.position);
-    if (forest) forest.update(W.camera);
     if (state === 'ride' || state === 'town') cullProps(W.camera.position); else for (const P of PROPS) P.o.visible = true;
   }
   if (town && atmos) town.update(atmos.night);

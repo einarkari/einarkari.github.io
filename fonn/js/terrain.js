@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PARKS } from './parks.js?v=16';
-import { skyHorizon } from './skyline.js?v=16';
+import { valleyMist } from './skyline.js?v=16';
 import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=16';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
@@ -350,7 +350,7 @@ export function makeSnowMaterial(opts = {}) {
     sh.uniforms.snowN = { value: TEX.snowN };
     sh.uniforms.powderTex = { value: TEX.powder };
     sh.uniforms.rockN = { value: TEX.rockN };
-    sh.uniforms.uFlood = FLOOD; sh.uniforms.uMist = { value: skyHorizon };
+    sh.uniforms.uFlood = FLOOD; sh.uniforms.uMist = { value: valleyMist };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 groom;\nvarying float vGroom;\nvarying float vLane;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom.x;\nvLane = groom.y;');
@@ -405,7 +405,7 @@ export function makeSnowMaterial(opts = {}) {
           if (outer > 0.0) {
             float stand = smoothstep(0.34, 0.56, fvn(vWPos.xz * 0.0045 + 2.0) * 0.65 + fvn(vWPos.xz * 0.017) * 0.35);
             float crowns = mix(smoothstep(0.25, 0.7, fvn(vWPos.xz * 0.16)), 0.92, smoothstep(300.0, 1100.0, dist0));
-            snow = mix(snow, vec3(0.085, 0.115, 0.125), outer * (0.35 + 0.65 * stand) * crowns * 0.95);
+            snow = mix(snow, vec3(0.06, 0.105, 0.15), outer * (0.35 + 0.65 * stand) * crowns * 0.95);
           }
           diffuseColor.rgb = mix(snow, rockC, gRock);
         }`)

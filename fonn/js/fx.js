@@ -46,7 +46,7 @@ export class Tracks {
     l.pos[o + 3] = x1; l.pos[o + 4] = y1; l.pos[o + 5] = z1;
     // a cut groove: the wall away from the sun (which stays on the rider's left, +x) is in blue shade, the other catches light
     const lit = x0 > x1 ? 0 : 1; // the edge nearer the sun is the shaded wall
-    for (let j = 0; j < 2; j++) { const c = (k * 2 + j) * 4, d = j === lit; l.col[c] = d ? 0.5 : 0.96; l.col[c + 1] = d ? 0.6 : 0.98; l.col[c + 2] = d ? 0.78 : 1; l.col[c + 3] = a * (d ? 1 : 0.7); }
+    for (let j = 0; j < 2; j++) { const c = (k * 2 + j) * 4, d = j === lit; l.col[c] = d ? 0.5 : 0.96; l.col[c + 1] = d ? 0.6 : 0.98; l.col[c + 2] = d ? 0.78 : 1; l.col[c + 3] = a * (d ? 1 : 0.28); }
     // The quad after the newest point must draw nothing. Its far end is the next free slot, which still holds an old
     // point (or the world origin before the buffer first fills), so fold that slot onto this point and make it clear;
     // the slot after it is cleared too, so the oldest piece of line can't reach forward to here either.

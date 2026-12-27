@@ -8,7 +8,7 @@ const R = 9000;
 const UNI = {
   uZen: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() },
   uSunD: { value: new THREE.Vector3(1, 0.4, 0.5).normalize() }, uDisc: { value: 1 },
-  uLit: { value: new THREE.Color(1, 1, 1) }, uShd: { value: new THREE.Color(1, 1, 1) }, uHaze: { value: 0.1 },
+  uLit: { value: new THREE.Color(1, 1, 1) }, uShd: { value: new THREE.Color(1, 1, 1) }, uHaze: { value: 0.1 }, uMist: { value: new THREE.Color() },
 };
 
 /** sky colours are written as they should look on screen, so they skip the film curve the snow goes through */
@@ -55,17 +55,17 @@ export function makeSkyline(scene) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: tex[i] }, uHor: UNI.uHor, uLit: UNI.uLit, uShd: UNI.uShd, uHaze: UNI.uHaze },
+      uniforms: { map: { value: tex[i] }, uMist: UNI.uMist, uLit: UNI.uLit, uShd: UNI.uShd, uHaze: UNI.uHaze },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p; }',
-      fragmentShader: `uniform sampler2D map; uniform vec3 uHor, uLit, uShd; uniform float uHaze; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D map; uniform vec3 uMist, uLit, uShd; uniform float uHaze; varying vec2 vUv;
         void main(){
           vec4 t = texture2D(map, vUv);
           if (t.a < 0.01) discard;
           float l = dot(t.rgb, vec3(0.3, 0.6, 0.1));
           vec3 c = t.rgb * mix(uShd, uLit, smoothstep(0.08, 0.5, l));
-          // haze pools in the valley and thins with height
-          float hz = clamp(uHaze + 0.62 * pow(1.0 - smoothstep(0.02, 0.5, vUv.y), 1.6), 0.0, 1.0);
-          c = mix(c, uHor, hz);
+          // haze pools in the valley and thins with height; at the foot it is the haze the ground sinks into (terrain.js)
+          float hz = clamp(uHaze + pow(1.0 - smoothstep(0.02, 0.46, vUv.y), 1.7), 0.0, 1.0);
+          c = mix(c, uMist, hz);
           gl_FragColor = vec4(c, t.a);
           #include <colorspace_fragment>
         }`,
@@ -79,8 +79,8 @@ export function makeSkyline(scene) {
   return group;
 }
 export function placeSkyline(group, cam) {
-  // the range's foot sits a little below eye level, more so from high up
-  group.position.set(cam.x, cam.y - R * (0.055 + 0.085 * Math.min(1, Math.max(0, cam.y / 750))), cam.z);
+  // the range's foot stands where the valley floor ends (80 m below zero, 3400 m out), so no empty band shows between them
+  group.position.set(cam.x, cam.y - R * (0.015 + (Math.min(900, Math.max(0, cam.y)) + 80) / 3400), cam.z);
 }
 
 const c1 = new THREE.Color(), c2 = new THREE.Color();
@@ -91,6 +91,8 @@ export function lightSky(sunDir, { low, over, night, haze }) {
   mix(u.uZen.value, '#2a67b4', '#3f5d9c', '#a9b6c6', '#04070f', low, over, night);
   mix(u.uMid.value, '#6ba6dc', '#a596bd', '#bcc7d3', '#0a1122', low, over, night);
   mix(u.uHor.value, '#c3d8ec', '#f0bd9a', '#ccd4dd', '#16203a', low, over, night);
+  // valley haze is a shade deeper than the sky above it, or it reads as a pale lake
+  u.uMist.value.copy(u.uHor.value).multiplyScalar(0.7 + 0.3 * Math.max(over, night));
   u.uGlow.value.set('#fff0d8').lerp(c1.set('#ff9a4a'), low).multiplyScalar((1 - over * 0.85) * (1 - night));
   u.uSunD.value.copy(sunDir); u.uDisc.value = (1 - over) * (1 - night);
   u.uLit.value.set('#ffffff').lerp(c1.set('#ffb488'), low).lerp(c1.set('#d3d9e0'), over * 0.6).lerp(c2.setRGB(0.05, 0.065, 0.12), night);
@@ -98,4 +100,4 @@ export function lightSky(sunDir, { low, over, night, haze }) {
   u.uHaze.value = haze;
   return u;
 }
-export const skyHorizon = UNI.uHor.value;
+export const valleyMist = UNI.uMist.value;

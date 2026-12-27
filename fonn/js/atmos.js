@@ -5,12 +5,12 @@
 import * as THREE from 'three';
 import { clamp, lerp, smooth } from './util.js?v=16';
 import { Clouds } from './clouds.js?v=16';
-import { lightSky, skyHorizon } from './skyline.js?v=16';
+import { lightSky } from './skyline.js?v=16';
 import { SHADE } from './terrain.js?v=16';
 
 const DAY = 1200, WX = 240, BLEND = 30;
 export const WEATHER = {
-  clear: { name: 'Clear', over: 0, haze: 0.08, sun: 1, fog: 0.00016, flakes: 0.03, fogC: '#c3d6ee', amb: 1, cover: 0.3 },
+  clear: { name: 'Clear', over: 0, haze: 0.08, sun: 1, fog: 0.0003, flakes: 0.03, fogC: '#a9c2e2', amb: 1, cover: 0.3 },
   cloudy: { name: 'Cloudy', over: 0.75, haze: 0.3, sun: 0.42, fog: 0.0006, flakes: 0.25, fogC: '#c4cad3', amb: 0.9, cover: 0.78 },
   snow: { name: 'Snowing', over: 1, haze: 0.93, sun: 0.22, fog: 0.0021, flakes: 1, fogC: '#d3d8de', amb: 0.85, cover: 0.97 },
 };
@@ -138,7 +138,7 @@ export class Atmos {
     const el = Math.max(0.1, e) * 0.43; // highest about 25 degrees at noon
     const sd = this.sunDir;
     sd.set(Math.cos(phi) * Math.cos(el), Math.sin(el), Math.sin(phi) * Math.cos(el));
-    const low = 1 - smooth(0.05, 0.45, e);
+    const low = 1 - smooth(0.05, 0.45, e); this.low = low * day;
     lightSky(sd, { low: low * day, over: w.over, night, haze: w.haze });
     this.sky.position.copy(cam);
     if (this.skyline) this.skyline(cam);
@@ -147,11 +147,11 @@ export class Atmos {
     const L = this.lights;
     mixC('#fff0dc', '#ff9150', low * day, L.sun.color);
     L.sun.color.lerp(_c1.set('#9fb4ff'), night);
-    L.sun.intensity = lerp(6 * w.sun * (0.55 + 0.45 * day), 0.35, night);
-    if (night > 0.5) sd.set(-0.35, 0.75, 0.55).normalize(); // moonlight from high in the south-west
+    L.sun.intensity = lerp(6 * w.sun * (0.55 + 0.45 * day), 0.6, night);
+    if (night > 0.5) sd.set(-0.4, 0.75, -0.5).normalize(); // moonlight from high behind the rider, so riders are not black cut-outs
     L.hemi.intensity = lerp(0.8 * w.amb + (1 - w.sun) * 2.2, 0.34, night);
     // shadows on the snow go blue at midday and lilac at sunset, like the v2 look
-    mixC('#b4cbf4', '#b2a6f0', low * day * w.sun, L.hemi.color);
+    mixC('#b4cbf4', '#a9b6ee', low * day * w.sun, L.hemi.color);
     L.hemi.color.lerp(_c2.set('#33406a'), night);
     mixC('#dfe9f7', '#1a2034', night, L.hemi.groundColor);
     this.scene.environmentIntensity = lerp(0.26 + 0.5 * w.over, 0.12, night);
