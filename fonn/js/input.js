@@ -16,6 +16,9 @@ export class Input {
     if (touchRoot) this._touch(touchRoot);
   }
 
+  /** let go of everything: the touch controls went away under the fingers */
+  release() { this.keys.clear(); if (this._drop) this._drop(); }
+
   _touch(root) {
     const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
     let id = null, cx = 0, cy = 0;
@@ -29,7 +32,8 @@ export class Input {
       knob.style.transform = `translate(${dx * R}px, ${dy * R}px)`;
     };
     stick.addEventListener('pointermove', move);
-    const end = e => { if (e.pointerId !== id) return; id = null; this.touch.x = this.touch.y = 0; knob.style.transform = ''; };
+    const drop = () => { id = null; this.touch.x = this.touch.y = 0; knob.style.transform = ''; };
+    const end = e => { if (e.pointerId === id) drop(); };
     stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
     for (const [cls, key, code] of [['.tjump', 'jump', 'Space'], ['.tgrab', 'grab', 'KeyK']]) {
       const b = root.querySelector(cls);
@@ -37,6 +41,7 @@ export class Input {
       const up = () => { this.touch[key] = false; b.classList.remove('on'); };
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
     }
+    this._drop = () => { drop(); this.touch.jump = this.touch.grab = false; for (const b of root.querySelectorAll('.on')) b.classList.remove('on'); };
     const lift = root.querySelector('.tlift');
     lift.addEventListener('pointerdown', e => { e.preventDefault(); this.pressed.add('KeyE'); });
   }

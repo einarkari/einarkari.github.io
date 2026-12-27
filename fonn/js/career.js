@@ -145,7 +145,7 @@ export class Career {
   }
   _fresh() {
     return {
-      v: 1, name: '', coins: 1500, owned: STARTER.slice(),
+      v: 1, uid: '', name: '', coins: 1500, owned: STARTER.slice(),
       equip: { skis: 's-park100', jacket: 'j-charcoal', pants: 'p-rust', helmet: 'h-basalt', goggles: 'g-blue', gloves: 'gl-black', poles: 'po-alu' },
       mig: 3,
       skin: 2,

@@ -22,6 +22,8 @@ export class Playlist {
     // a song that won't load is skipped; if none of them load, stay quiet
     el.addEventListener('error', () => { if (el.getAttribute('src') && ++this.fails < TRACKS.length) this.next(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) el.pause(); else this._play(); });
+    // stopped from outside the game (a phone call, a headset button): carry on at the next tap
+    el.addEventListener('pause', () => { if (this.on && !document.hidden && !el.ended) this.refused = true; });
     // browsers only start music after a tap or a key: try again on the next one if it was refused
     const retry = () => { if (this.refused) this._play(); };
     addEventListener('pointerup', retry); addEventListener('keydown', retry);

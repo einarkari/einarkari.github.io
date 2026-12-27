@@ -9,6 +9,9 @@ export class Sound {
     this.vol = 0.8;
     this.musicOn = true;
     this.playlist = new Playlist();
+    // iPads stop all sound when the tab is hidden or a call comes in: start again on the way back, or at the next tap
+    const wake = () => { if (this.ctx && this.ctx.state !== 'running' && !document.hidden) this.ctx.resume().catch(() => {}); };
+    addEventListener('pointerup', wake); addEventListener('keydown', wake); document.addEventListener('visibilitychange', wake);
   }
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }

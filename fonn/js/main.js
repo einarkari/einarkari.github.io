@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PARKS, SUMMIT } from './parks.js?v=16';
 import { Atmos } from './atmos.js?v=16';
 import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
-import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
 import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
 import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
 import { Gates } from './gates.js?v=16';
@@ -16,7 +16,7 @@ import { Tracks, Spray, Snowfall } from './fx.js?v=16';
 import { Input } from './input.js?v=16';
 import { Sound } from './audio.js?v=16';
 import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=16';
-import { Account, cleanName } from './account.js?v=16';
+import { Account } from './account.js?v=16';
 import { Board } from './board.js?v=16';
 import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=16';
 import { Thumbs } from './thumbs.js?v=16';
@@ -332,7 +332,7 @@ async function boot() {
   progress(0.02, 'Waxing skis…');
   try { await Promise.race([Promise.all([document.fonts.load('40px "Permanent Marker"'), document.fonts.load('600 16px "DM Sans"')]), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* draw with fallbacks */ }
   await account.init();
-  if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); if (account.named) postBests(); } catch (e) { /* offline */ } }
+  if (account.user) await syncAccount();
   progress(0.05, 'Opening the lodge…');
   await frame();
   await Promise.all([texturesReady, skylineReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
@@ -402,7 +402,12 @@ function refreshTop() {
   $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Parties of up to 10' : 'Sign in to make a party');
 }
 career.onChange(d => { if (state === 'menu') refreshTop(); account.saveCloud(d); });
-account.onChange(() => { refreshTop(); if (state !== 'menu') return; if (tab === 'profile') renderProfile(); if (tab === 'home') renderHome(); if (tab === 'board') renderBoard(); });
+account.onChange(() => {
+  // signed out, here or in another tab: the next person on this device starts clean instead of with this rider's scores
+  if (!account.user && account.fb && career.data.uid) { career.reset(); wearLook(); }
+  refreshTop(); if (state !== 'menu') return; if (tab === 'profile') renderProfile(); if (tab === 'home') renderHome(); if (tab === 'board') renderBoard();
+});
+addEventListener('online', () => { if (account.user) syncAccount(); });
 
 function renderHome() {
   const ch = todaysChallenges();
@@ -439,6 +444,8 @@ async function renderBoard() {
   const p = boardPark = boardPark || lastPark();
   $('bdTabs').innerHTML = PARKS.map(q => `<button data-p="${q.id}" class="${q === p ? 'on' : ''}"><i style="background:${q.color}"></i><span>${esc(q.name)}<small>${esc(q.sub)}</small></span></button>`).join('');
   for (const b of $('bdTabs').children) b.onclick = () => { sound.click(); boardPark = parkById(b.dataset.p); renderBoard(); };
+  const tabs = $('bdTabs'), on = tabs.querySelector('.on');
+  tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 60; // on a phone the slopes sit in a row that scrolls
   $('bdName').textContent = p.name;
   const row = (n, name, sub, score, me) => `<div class="rw ${me ? 'me' : 'p' + n}"><b class="mk">${n}</b><span>${esc(name)}<small>${esc(sub || '')}</small></span><b class="mk s">${fmtInt(score)}</b></div>`;
   const mine = career.data.best[p.id] || 0, list = $('bdList'), foot = $('bdFoot');
@@ -487,7 +494,7 @@ function setMusicOn(on) { S.music = on; sound.setMusic(on); career.save(); rende
 for (const el of document.querySelectorAll('.player')) {
   const ic = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
   el.innerHTML = `<i class="eq"><b></b><b></b><b></b><b></b></i><span><em></em>-</span>
-    <button data-m="prev" aria-label="Song before">${ic('M7 5 V19 M19 5 L10 12 L19 19 Z')}</button>
+    <button data-m="prev" aria-label="Previous song">${ic('M7 5 V19 M19 5 L10 12 L19 19 Z')}</button>
     <button data-m="play">${ic('M9 5 V19 M15 5 V19').replace('<svg', '<svg class="pa"')}${ic('M8 5 L19 12 L8 19 Z').replace('<svg', '<svg class="pl"')}</button>
     <button data-m="next" aria-label="Next song">${ic('M17 5 V19 M5 5 L14 12 L5 19 Z')}</button>`;
   el.onclick = e => {
@@ -620,7 +627,7 @@ function renderProfile() {
     ${row('Air time', (st.airTime | 0) + ' s')}${row('Rails slid', (st.railDist | 0) + ' m')}${row('Distance skied', (st.distance / 1000).toFixed(1) + ' km')}${row('Top speed', Math.round(st.topSpeed * 3.6) + ' km/h')}${row('Bails', st.bails)}
     <div class="caps" style="margin-top:8px">Best runs</div>${best}</div>`;
   if ($('pfIn')) $('pfIn').onclick = () => openSignIn();
-  if ($('pfOut')) $('pfOut').onclick = async () => { if (party.active) party.leave(); await signOut(); renderProfile(); refreshTop(); };
+  if ($('pfOut')) $('pfOut').onclick = async () => { if (party.active) party.leave(); await account.signOut(); renderProfile(); refreshTop(); };
   if ($('pfSave')) $('pfSave').onclick = () => { if (!account.rename($('pfName').value)) { toast('Use at least 2 letters'); return; } party.updateMe(meInfo()); career.save(); postBests(); toast('Name saved'); };
 }
 
@@ -704,10 +711,11 @@ function openSignIn(after, mode = 'up') {
     busy = true; $('siErr').textContent = ''; $('siGo').disabled = true;
     try {
       await fn();
-      if (account.user.cloud) await fetchSave();
+      if (signing && account.user.cloud) await fetchSave();
+      if (!signing) { if (account.user && account.user.cloud) account.signOut(); return; } // went back to being a guest meanwhile
       if (account.user.cloud && !account.named) { openSignIn(after); return; }
-      closeSignIn(); refreshTop();
-      career.save(); postBests();
+      closeSignIn(); ownGame(); refreshTop();
+      postBests();
       party.updateMe(meInfo());
       toast(`Welcome, ${account.name}`);
       if (after) after();
@@ -725,27 +733,34 @@ function openSignIn(after, mode = 'up') {
   };
   if ($('siG')) $('siG').onclick = () => run(() => account.signInGoogle());
   if ($('siSwap')) $('siSwap').onclick = () => openSignIn(after, mode === 'up' ? 'in' : 'up');
-  $('siX').onclick = async () => { closeSignIn(); pendingJoin = ''; if (pickName) { await signOut(); refreshTop(); } };
+  $('siX').onclick = () => { closeSignIn(); pendingJoin = ''; if (account.user && account.user.cloud) account.signOut(); };
+  if (!isTouch) el.querySelector('input').focus();
 }
-/** after signing in: the account's saved game replaces the guest's, but keeps any better runs just made as a guest */
+/** the account's saved game replaces the guest's, but keeps any better runs just made as a guest */
 async function fetchSave() {
   if (account.synced) return;
-  const guest = career.data, d = await account.loadSave();
+  const d = await account.loadSave();
+  if (!account.synced) return;
+  if (career.data.uid && career.data.uid !== account.user.uid) career.reset(); // somebody else's game
+  const here = career.data;
   if (!d) return; // a new account carries on with the game played so far
+  // runs this account made here that never reached the cloud: the game on this device is the newer one
+  if (here.uid && here.stats.points > ((d.stats || {}).points || 0)) return;
   career.adopt(d);
-  for (const id in guest.best) career.best(id, guest.best[id], (guest.bestTrick || {})[id]);
-  L.sk.setLook(career.look());
+  for (const id in here.best) career.best(id, here.best[id], (here.bestTrick || {})[id]);
+  wearLook();
+}
+/** from here on the game on this device belongs to the account, and is saved to it */
+function ownGame() { career.data.uid = account.user.cloud ? account.user.uid : ''; career.save(); }
+/** at the start, or back online: fetch the save of a rider who is already signed in */
+async function syncAccount() {
+  if (!account.user.cloud || account.synced) return;
+  try { await fetchSave(); if (account.synced && account.named) { ownGame(); postBests(); } } catch (e) { /* offline */ }
+}
+function wearLook() {
+  if (L.sk) L.sk.setLook(career.look());
   if (me) me.setLook(career.look());
   if (rider) { rider.stats = career.skiStats(); rider.board = career.look().skis.kind === 'board'; }
-}
-/** the next person on this device starts clean instead of with this rider's scores */
-async function signOut() {
-  const cloud = account.user && account.user.cloud;
-  await account.signOut();
-  if (!cloud) return;
-  career.reset();
-  L.sk.setLook(career.look());
-  if (me) me.setLook(career.look());
 }
 
 // ------------------------------------------------------------------ party
@@ -754,7 +769,8 @@ const remotes = new Map();
 function meInfo() { return { name: account.name, equip: career.data.equip, skin: career.data.skin, who: career.data.who ? 1 : 0, score: session.score }; }
 
 function openParty() {
-  if (!account.signedIn) { openSignIn(() => openParty()); return; }
+  if (account.signedIn && account.cloud && !account.synced) { syncAccount().then(() => { if (account.synced) openParty(); else toast('No connection. Check your internet and try again.'); }); return; }
+  if (!account.signedIn || (account.cloud && !account.named)) { openSignIn(() => openParty()); return; }
   $('drawer').hidden = false;
   renderDrawer();
   if (pendingJoin && !party.active) { const c = pendingJoin; pendingJoin = ''; joinParty(c); }
@@ -1089,10 +1105,10 @@ function goRide(parkId) {
     placeChase(true);
     combo = null; run = null; gateRow = 0; cullT = 0;
     state = 'ride'; leaveMap();
-    paused = false;
+    paused = false; rider.frozen = false; // a party host can pick a park while you are paused
     input.enabled = true;
     input.clearHits();
-    $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true;
+    $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
     document.body.classList.add('riding');
     $('hudPark').textContent = p ? p.name : SUMMIT_PARK.name;
     sound.music(false);
@@ -1115,7 +1131,7 @@ function respawn() {
 function onLand(e) {
   const st = career.data.stats;
   st.airTime += e.air;
-  if (run && e.air > 0.45) { run.air += e.air; run.jumps++; if (!e.sketchy) run.clean++; }
+  if (run && e.air > 0.45) { run.air += e.air; run.jumps++; }
   if (e.trick) {
     addTrick(e.trick.name, e.trick.pts, e.trick.big, { grab: e.trick.grab, air: e.trick.pts - e.trick.grab });
     const deg = (e.trick.name.match(/(\d{3,4})/) || [0, 0])[1] | 0;
@@ -1276,7 +1292,7 @@ function trackRun(dt) {
   const pa = parkAt(rider.pos.x, rider.pos.z);
   const inCore = pa && Math.abs(pa.d) < pa.p.hw + 6 && pa.w > 0.3;
   if (!run && inCore && pa.s > 4 && pa.s < 60 && (rider.state === 'ground' || rider.state === 'air')) {
-    run = { park: pa.p, score: 0, tricks: [], t: 0, top: 0, air: 0, jumps: 0, clean: 0, gates: 0, bestCombo: 1, parts: { air: 0, grab: 0, rail: 0, gate: 0 } };
+    run = { park: pa.p, score: 0, tricks: [], t: 0, top: 0, air: 0, jumps: 0, gates: 0, bestCombo: 1, parts: { air: 0, grab: 0, rail: 0, gate: 0 } };
     endFinish();
   }
   if (!run) return;
@@ -1316,6 +1332,7 @@ function showFinish(r, best, prevBest) {
   L.sk.setLook(career.look());
   L.sk.pose({ mode: 'lobby', crouch: 0.04 }); L.sk.update(1, true);
   sound.quiet(); sound.music(true);
+  toggleBigMap(false); input.release();
   const row = (n, v, sub) => `<div class="r"><span>${n}${sub ? `<small>${sub}</small>` : ''}</span><b class="mk">+${fmtInt(v)}</b></div>`;
   const stat = (n, v, u) => `<div><div class="caps">${n}</div><b class="mk">${v}</b>${u ? `<i>${u}</i>` : ''}</div>`;
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
@@ -1398,6 +1415,7 @@ function drawLodge(dt, view) {
 let summaryPark = null;
 function liftOf(p) { return lifts.find(l => l.park === p); }
 function rideLiftFromEnd(p, skip) {
+  if (!p || summaryPark !== p) return; // pressed twice
   summaryPark = null;
   const L2 = liftOf(p);
   fadeThen(() => {
@@ -1409,6 +1427,7 @@ function rideLiftFromEnd(p, skip) {
 }
 function startLift(L2) {
   bankCombo();
+  clearTimeout(finishT); summaryPark = null; // took the lift before the finish screen came up
   rider.startLift(L2);
   $('liftui').hidden = false;
   $('liftui').querySelector('.mk').textContent = `${L2.park.name} drag lift`;
@@ -1483,15 +1502,16 @@ function placeChase(snap = false, dt = 0.016) {
 function ride(dt) {
   const inp = input.read();
   // keys
+  if (signing) input.clearHits(); // the form over the finish screen has the keyboard
   if (input.hit('Escape') || input.hit('KeyP')) { togglePause(); return; }
   if (input.hit('KeyR')) respawn();
-  if (input.hit('KeyM')) toggleBigMap();
+  if (input.hit('KeyM') && !finish) toggleBigMap();
   if (input.hit('KeyF')) { if (rider.state === 'lift') skipLift(); else if (summaryPark) rideLiftFromEnd(summaryPark, true); }
   const near = rider.state === 'ground' && rider.speed < 6 ? nearLift() : null;
-  if (input.hit('KeyE')) {
-    if (near) startLift(near);
-    else if (summaryPark) rideLiftFromEnd(summaryPark, false);
-  }
+  let use = input.hit('KeyE');
+  if (use && finish) { rideLiftFromEnd(summaryPark, false); use = false; }
+  else if (use && near) { startLift(near); use = false; }
+  else if (use && summaryPark) { rideLiftFromEnd(summaryPark, false); use = false; }
   input.hit('Space');
   input.hit('KeyK');
   const gx = rider.pos.x, gz = rider.pos.z;
@@ -1535,7 +1555,7 @@ function ride(dt) {
   if (near && rider.state === 'ground') { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Ride the ${esc(near.park.name)} drag lift`; pr.onclick = () => startLift(near); }
   else if (inTownNow) { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Take your skis off and walk around town`; pr.onclick = () => walkIntoTown(); }
   else pr.hidden = true;
-  if (inTownNow && input.hit('KeyE')) walkIntoTown();
+  if (inTownNow && use) walkIntoTown();
   if (rider.state === 'lift') {
     const L2 = rider.lift.L;
     const left = Math.max(0, (L2.len - rider.lift.u) / L2.speed);
@@ -1544,7 +1564,7 @@ function ride(dt) {
   }
   updateLiftBar();
   // sound
-  sound.ride({ speed: sp, ground: rider.state === 'ground', edge: Math.abs(rider.edge), skid: rider.skid, air: rider.state === 'air', grind: rider.state === 'grind', lift: rider.state === 'lift' });
+  if (!finish) sound.ride({ speed: sp, ground: rider.state === 'ground', edge: Math.abs(rider.edge), skid: rider.skid, air: rider.state === 'air', grind: rider.state === 'grind', lift: rider.state === 'lift' });
   placeChase(false, dt);
   lights.follow(rider.pos);
   sendState(dt);
@@ -1602,7 +1622,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape' && signing) { input.hit('Escape'); $('siX').click(); }
   else if (e.code === 'Escape' && !$('modal').hidden) { input.hit('Escape'); closeModal(); }
   else if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused) { input.hit('Escape'); togglePause(); }
-  else if (e.code === 'Enter' && !signing && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
+  else if (e.code === 'Enter' && !signing && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && !document.activeElement.closest('button, a, input')) showParks();
 });
 
 // ------------------------------------------------------------------ town: walk about, the bar, pool, the shop

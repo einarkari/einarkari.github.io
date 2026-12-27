@@ -9,10 +9,15 @@ const ERRORS = {
   'auth/invalid-email': 'That email address doesn’t look right.',
   'auth/email-already-in-use': 'There’s already an account with that email. Try signing in.',
   'auth/weak-password': 'Use a password with at least 6 characters.',
+  'auth/missing-password': 'Type your password.',
   'auth/invalid-credential': 'Wrong email or password.',
+  'auth/wrong-password': 'Wrong email or password.',
+  'auth/user-not-found': 'Wrong email or password.',
   'auth/too-many-requests': 'Too many tries. Wait a minute and try again.',
   'auth/network-request-failed': 'No connection. Check your internet and try again.',
   'auth/popup-closed-by-user': 'Google sign-in was closed before it finished.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this page and try again.',
+  'unavailable': 'No connection. Check your internet and try again.',
 };
 
 export function cleanName(s) { return String(s || '').replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, 16); }
@@ -30,7 +35,8 @@ export class Account {
     }
   }
   get signedIn() { return !!this.user; }
-  get name() { return this.user ? this.user.name : 'Guest'; }
+  /** what others see: never the Google name of someone who hasn't picked a rider name yet */
+  get name() { return !this.user ? 'Guest' : this.user.cloud && !this.named ? 'Rider' : this.user.name; }
   onChange(fn) { this.listeners.push(fn); }
   _emit() { for (const fn of this.listeners) fn(this.user); }
   errorText(e) { return (e && ERRORS[e.code]) || (e && e.message && !e.code ? e.message : 'Something went wrong. Please try again.'); }
@@ -45,7 +51,7 @@ export class Account {
       await new Promise(res => {
         let first = true;
         auth.onAuthStateChanged(this.fb.A, u => {
-          if (!u || !this.user || this.user.uid !== u.uid) this.named = this.synced = false;
+          if (!u || !this.user || this.user.uid !== u.uid) { this.named = this.synced = false; this._data = null; }
           // a Google name is a real name: it is only a stand-in until the rider picks one (see named)
           this.user = u ? { uid: u.uid, name: cleanName(u.displayName) || 'Rider', cloud: true } : null;
           if (first) { first = false; res(); }
@@ -82,7 +88,7 @@ export class Account {
   async signInGoogle() { const { auth, A } = this.fb; await auth.signInWithPopup(A, new auth.GoogleAuthProvider()); }
 
   async signOut() {
-    clearTimeout(this._t);
+    await Promise.race([this._write(), new Promise(r => setTimeout(r, 3000))]); // the last two seconds of play
     if (this.fb && this.user && this.user.cloud) await this.fb.auth.signOut(this.fb.A);
     try { localStorage.removeItem(LOCAL); } catch (e) { /* ignore */ }
     this.user = null;
@@ -114,12 +120,17 @@ export class Account {
     return d.save || null;
   }
   saveCloud(data) {
-    if (!this.fb || !this.user || !this.user.cloud || !this.synced) return;
+    if (!this.fb || !this.user || !this.user.cloud || !this.synced || !this.named) return;
     clearTimeout(this._t);
-    this._t = setTimeout(() => {
-      if (!this.user) return;
-      const { fs, db } = this.fb;
-      fs.setDoc(fs.doc(db, 'fonn', this.user.uid), { save: data, name: this.user.name, named: this.named, at: fs.serverTimestamp() }).catch(e => console.warn('cloud save failed', e));
-    }, 2000);
+    this._data = data;
+    this._t = setTimeout(() => this._write(), 2000);
+  }
+  /** send what is waiting to be saved */
+  async _write() {
+    clearTimeout(this._t);
+    const save = this._data; this._data = null;
+    if (!save || !this.user) return;
+    const { fs, db } = this.fb;
+    try { await fs.setDoc(fs.doc(db, 'fonn', this.user.uid), { save, name: this.user.name, named: this.named, at: fs.serverTimestamp() }); } catch (e) { console.warn('cloud save failed', e); }
   }
 }
