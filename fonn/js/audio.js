@@ -65,6 +65,7 @@ export class Sound {
   }
   click() { this.blip(880, 0.05, 'triangle', 0.08); }
   trick(big = false) { this.blip(big ? 784 : 660, 0.12, 'triangle', 0.12); setTimeout(() => this.blip(big ? 1175 : 990, 0.18, 'triangle', 0.12), 90); }
+  gate(n = 1) { this.blip(520 * Math.pow(1.0595, Math.min(12, n * 1.5)), 0.09, 'sine', 0.09); }
   coins() { this.blip(1320, 0.08, 'sine', 0.1); setTimeout(() => this.blip(1760, 0.14, 'sine', 0.1), 70); }
   bail() { this.blip(180, 0.3, 'sawtooth', 0.06); this.thump(0.9); }
 

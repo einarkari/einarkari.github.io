@@ -4,15 +4,17 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PARKS } from './parks.js?v=15';
-import { floatGeometry } from './skier.js?v=15';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T } from './terrain.js?v=15';
-import { rng, clamp, smooth, lerp } from './util.js?v=15';
+import { PARKS } from './parks.js?v=16';
+import { floatGeometry } from './skier.js?v=16';
+import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, skyHorizon } from './skyline.js?v=16';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T, SHADE, MIST_GLSL, outerY } from './terrain.js?v=16';
+import { rng, clamp, smooth, lerp } from './util.js?v=16';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
 // ------------------------------------------------------------------ sky, light, environment
-export function makeSky(scene, renderer, { sunDir = SUN_DIR, turbidity = 3.2, rayleigh = 1.4, mie = 0.004, fog = 0xcad7e4, fogDensity = 0.00017 } = {}) {
+export function makeSky(scene, renderer, { sunDir = SUN_DIR, turbidity = 3.2, rayleigh = 1.4, mie = 0.004, fog = 0xcad7e4, fogDensity = 0.00017, photo = false } = {}) {
+  if (photo) return photoSky(scene, renderer, { sunDir, fog, fogDensity });
   const sky = new Sky();
   sky.scale.setScalar(20000);
   const u = sky.material.uniforms;
@@ -42,6 +44,24 @@ export function makeSky(scene, renderer, { sunDir = SUN_DIR, turbidity = 3.2, ra
   return { sky, env };
 }
 
+/** the mountain's sky (skyline.js), with an environment map from the same colours */
+function photoSky(scene, renderer, { sunDir, fog, fogDensity }) {
+  const sky = makePhotoSky();
+  lightSky(sunDir, { low: 0, over: 0, night: 0, haze: 0.1 });
+  const pm = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  const s2 = sky.clone(); s2.scale.setScalar(0.05); envScene.add(s2);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(450, 24), new THREE.MeshBasicMaterial({ color: 0xe4ebf4 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -8;
+  envScene.add(ground);
+  const env = pm.fromScene(envScene, 0.02).texture;
+  scene.environment = env;
+  scene.environmentIntensity = 0.6;
+  scene.fog = new THREE.FogExp2(fog, fogDensity);
+  pm.dispose();
+  scene.add(sky);
+  return { sky, env };
+}
+
 export function makeLights(scene, quality) {
   const hemi = new THREE.HemisphereLight(0xbfd6ff, 0xf4f1ea, 0.55);
   scene.add(hemi);
@@ -49,23 +69,28 @@ export function makeLights(scene, quality) {
   sun.castShadow = true;
   const sz = { low: 1024, medium: 2048, high: 2048, ultra: 4096 }[quality] || 2048;
   sun.shadow.mapSize.set(sz, sz);
-  const r = 48;
-  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 600 });
+  const r = { low: 36, medium: 56, high: 66, ultra: 100 }[quality] || 60;
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 700 });
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
-  return { hemi, sun, follow(p) { sun.position.copy(p).addScaledVector(SUN_DIR, 300); sun.target.position.copy(p); } };
+  SHADE.r.value = r;
+  const X = new THREE.Vector3(), Y = new THREE.Vector3(), P = new THREE.Vector3(), texel = 2 * r / sz;
+  return { hemi, sun, follow(p) {
+    // move the shadow window in whole texels, so shadow edges don't crawl as the rider moves
+    X.set(0, 1, 0).cross(SUN_DIR).normalize(); Y.crossVectors(SUN_DIR, X);
+    const a = p.dot(X), b = p.dot(Y);
+    P.copy(p).addScaledVector(X, Math.round(a / texel) * texel - a).addScaledVector(Y, Math.round(b / texel) * texel - b);
+    sun.position.copy(P).addScaledVector(SUN_DIR, 350); sun.target.position.copy(P);
+    SHADE.c.value.copy(p);
+  } };
 }
 
-// ------------------------------------------------------------------ v2 backdrop (Fönn 2.0)
-// The Blender-made mountains from the Unreal version: a ring of peaks round the valley (four quarters), the volcano
-// standing in the gap down-valley, and basalt crags and boulders on the steep ground. Real metres; the ring is scaled
-// to fit round Fannfell. The far ground in terrain.js sinks under the ring so the peaks make the skyline.
-export const RING = { s: 1.3, x: 0, y: 330, z: 1024 };
-export const VOLCANO = { x: -2730, y: -40, z: 7784, s: 1.3, rot: 20 * Math.PI / 180 };
+// ------------------------------------------------------------------ backdrop
+// The horizon is the photoreal skyline (skyline.js); close by, basalt crags and boulders stand on the steep ground.
 export const ROCKS = []; // { x, z, r2 }: the forest keeps clear of the crags
-const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=15`).catch(e => { console.warn(n, e); return null; });
-export const backdropReady = Promise.all([glb('peaks'), glb('volcano'), glb('basalt')]);
+const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=16`).catch(e => { console.warn(n, e); return null; });
+export const backdropReady = Promise.all([skylineReady, glb('basalt')]);
 
 function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
   m.envMapIntensity = env; m.roughness = Math.max(m.roughness, rough); m.metalness = 0;
@@ -74,27 +99,10 @@ function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
 }
 
 export async function buildBackdrop(scene, quality) {
-  const [peaks, volcano, basalt] = await backdropReady;
-  const group = new THREE.Group();
-  group.name = 'backdrop';
-  if (peaks) {
-    const P = peaks.scene;
-    P.scale.setScalar(RING.s); P.position.set(RING.x, RING.y, RING.z);
-    P.traverse(o => { if (o.isMesh) { farMaterial(o.material); o.castShadow = o.receiveShadow = false; o.matrixAutoUpdate = false; } });
-    group.add(P);
-  }
-  if (volcano) {
-    const V = volcano.scene;
-    V.scale.setScalar(VOLCANO.s); V.position.set(VOLCANO.x, VOLCANO.y, VOLCANO.z); V.rotation.y = VOLCANO.rot;
-    V.traverse(o => { if (o.isMesh) { farMaterial(o.material); o.castShadow = o.receiveShadow = false; } });
-    group.add(V);
-    group.add(steam());
-  }
-  group.traverse(o => o.updateMatrix());
-  group.updateMatrixWorld(true);
-  scene.add(group);
+  const [, basalt] = await backdropReady;
+  const skyline = makeSkyline(scene);
   const crags = basalt ? buildCrags(scene, basalt.scene, quality) : null;
-  return { group, crags };
+  return { skyline, crags, place: cam => placeSkyline(skyline, cam) };
 }
 
 /** basalt crags and boulders as instanced meshes on steep ground off the runs */
@@ -145,51 +153,6 @@ function buildCrags(scene, src, quality) {
   }
   return { meshes, spots };
 }
-
-/** slow steam from vents on the lava plain in front of the volcano, lit warm on the sun side */
-let STEAM = null;
-function steam() {
-  const g = new THREE.Group();
-  const uni = { uTime: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Color(2.6, 1.9, 1.35) }, uShade: { value: new THREE.Color(0.75, 0.78, 0.95) }, uK: { value: 1 } };
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { ...uni, ...THREE.UniformsLib.fog },
-    vertexShader: `varying vec2 vUv; varying vec3 vW;
-      #include <fog_pars_vertex>
-      void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
-      #include <fog_vertex>
-      }`,
-    fragmentShader: `uniform float uTime, uK; uniform vec3 uSun, uLit, uShade; varying vec2 vUv; varying vec3 vW;
-      #include <fog_pars_fragment>
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
-      float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n(p); p = p * 2.03 + 1.7; a *= 0.5; } return s; }
-      void main(){
-        vec2 uv = vUv; float t = uTime * 0.02;
-        float x = (uv.x - 0.5) * 2.0;
-        float width = mix(0.18, 1.0, pow(uv.y, 0.7));
-        float body = 1.0 - smoothstep(width * 0.55, width, abs(x + sin(uv.y * 3.0 + t * 3.0) * 0.15 * uv.y));
-        float d = fbm(vec2(x * 2.2, uv.y * 3.0 - t * 4.0)) ;
-        float a = body * smoothstep(0.35, 0.75, d) * smoothstep(0.0, 0.08, uv.y) * (1.0 - smoothstep(0.55, 1.0, uv.y)) * uK;
-        float lit = clamp(0.5 + 0.8 * (d - 0.5) + 0.35 * uv.y, 0.0, 1.0);
-        gl_FragColor = vec4(mix(uShade, uLit, lit) * 0.42, a * 0.55);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        #include <fog_fragment>
-      }`,
-    transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
-  });
-  // [x, z, width, height] from the v2 level, scaled like the ring
-  for (const [x, z, w, hgt] of [[-338, 6224, 1430, 806], [676, 4924, 780, 442]]) {
-    for (const a of [0, Math.PI / 2]) {
-      const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), mat);
-      pl.position.set(x, hgt / 2 - 30, z); pl.rotation.y = a; pl.renderOrder = 1; pl.frustumCulled = false;
-      g.add(pl);
-    }
-  }
-  STEAM = uni;
-  return g;
-}
-export function updateBackdrop(t, night) { if (STEAM) { STEAM.uTime.value = t; STEAM.uK.value = 1 - night * 0.7; } }
 
 // ------------------------------------------------------------------ trees
 // A conifer built from whorls of branches. Each whorl is an open cone whose rim alternates between
@@ -349,12 +312,12 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 
 // ------------------------------------------------------------------ near trees from Blender
 // models/trees.glb: a spruce and a fir built in Blender from whorls of branch cards (fonn/blender/tree.py). The cards use
-// tex/branches.png, two spruce branches modelled needle by needle with snow clumps and rendered top-down in Cycles,
+// tex/branches2.webp, two spruce branches modelled needle by needle with snow clumps and rendered top-down in Cycles,
 // with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
 const NEAR = { geos: null, mat: null };
 export const treesReady = Promise.all([
-  new GLTFLoader().loadAsync('models/trees.glb?v=15'),
-  new THREE.TextureLoader().loadAsync('tex/branches.png?v=15'),
+  new GLTFLoader().loadAsync('models/trees.glb?v=16'),
+  new THREE.TextureLoader().loadAsync('tex/branches2.webp?v=16'),
 ]).then(([gl, tex]) => {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
@@ -384,77 +347,175 @@ function foliageNormals(g) {
   return g;
 }
 
+// ------------------------------------------------------------------ photo trees
+// All but the closest trees are photographed spruces (tex/treecards.webp, four snow-laden trees cut out of a picture made
+// with Higgsfield): one upright card each that turns to face the camera, lit as if it were round. Two triangles a tree, so
+// the forest can be dense and still cheap. They cast real shadows near the rider, and all of them are painted into the
+// ground's shade map (terrain.js SHADE) for the long shadows farther off.
+const CARD_H = 10.6;  // metres, for a tree of scale 1
+const CARDS = { tex: null };
+export const cardsReady = new THREE.TextureLoader().loadAsync('tex/treecards.webp?v=16').then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CARDS.tex = t; }).catch(e => console.warn('treecards', e));
+
+function cardMeshes(scene, list, quality, near) {
+  const g = new THREE.InstancedBufferGeometry();
+  const q = new THREE.PlaneGeometry(1, 1); q.translate(0, 0.5, 0);
+  g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('normal', q.attributes.normal); g.setAttribute('uv', q.attributes.uv);
+  const T = new Float32Array(list.length * 4), V = new Float32Array(list.length * 3);
+  list.forEach((t, i) => { T.set([t.x, t.y, t.z, t.h], i * 4); V.set([t.v, t.w, t.tint], i * 3); });
+  g.setAttribute('aT', new THREE.InstancedBufferAttribute(T, 4));
+  g.setAttribute('aV', new THREE.InstancedBufferAttribute(V, 3));
+  g.instanceCount = list.length;
+  const uni = { uNear: { value: near }, uSunDir: { value: SUN_DIR }, uMist: { value: skyHorizon } };
+  const head = 'attribute vec4 aT;\nattribute vec3 aV;\nuniform float uNear;\nuniform vec3 uSunDir;\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\n';
+  const uvs = '#include <uv_vertex>\nvMapUv = vec2((0.5 + (uv.x - 0.5) * sign(aV.y) + aV.x) / 4.0, uv.y); vTy = uv.y; vTint = aV.z;';
+  const aaAlpha = quality !== 'low';
+  const mat = new THREE.MeshLambertMaterial({ map: CARDS.tex, alphaTest: 0.42, alphaToCoverage: aaAlpha });
+  // small mips thin a cut-out tree to nothing; firm the alpha up with distance to keep its bulk
+  const alpha = `#include <map_fragment>
+      { vec2 dx = dFdx(vMapUv) * vec2(2048.0, 1024.0), dy = dFdy(vMapUv) * vec2(2048.0, 1024.0);
+        float lod = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)))); diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + 0.28 * lod)); }`;
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + head)
+      .replace('#include <uv_vertex>', uvs)
+      .replace('#include <beginnormal_vertex>', `vec2 toC = cameraPosition.xz - aT.xz; float dC = max(length(toC), 0.01); toC /= dC;
+        vec3 right = vec3(toC.y, 0.0, -toC.x);
+        vec3 objectNormal = normalize(right * position.x * 1.5 + vec3(toC.x, 0.0, toC.y) * 0.3 + vec3(0.0, 0.8, 0.0));`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = aT.xyz + right * position.x * abs(aV.y) + vec3(0.0, position.y * aT.w, 0.0);\n if (dC < uNear) transformed = vec3(0.0, -1e5, 0.0);\n vCp = aT.xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\nuniform vec3 uMist;')
+      .replace('#include <fog_fragment>', '#include <fog_fragment>\n' + MIST_GLSL('vCp'))
+      .replace('#include <map_fragment>', alpha + `
+        diffuseColor.rgb *= (0.62 + 0.38 * smoothstep(0.0, 0.45, vTy)) * vTint;
+        // brighter snow on the boughs, and rime that whitens the whole tree a little; far off the two blur together
+        float sn = smoothstep(0.16, 0.5, diffuseColor.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb * 1.12, vec3(0.95, 0.97, 1.0), 0.7 * sn);
+        { vec2 fx = fwidth(vMapUv) * vec2(2048.0, 1024.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.41, 0.45), 0.3 * smoothstep(6.0, 28.0, max(fx.x, fx.y))); }`);
+  };
+  mat.customProgramCacheKey = () => 'fonn-cards';
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false; m.matrixAutoUpdate = false;
+  // shadows: the same card turned to face the sun
+  const dep = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: CARDS.tex, alphaTest: 0.4, side: THREE.DoubleSide });
+  dep.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + head)
+      .replace('#include <uv_vertex>', uvs)
+      .replace('#include <begin_vertex>', 'vec2 sd = normalize(uSunDir.xz); vec3 transformed = aT.xyz + vec3(sd.y, 0.0, -sd.x) * position.x * abs(aV.y) + vec3(0.0, position.y * aT.w, 0.0);');
+  };
+  dep.customProgramCacheKey = () => 'fonn-cards-depth';
+  m.customDepthMaterial = dep;
+  m.castShadow = true;
+  scene.add(m);
+  return m;
+}
+
+/** paint every tree's long shadow (for a low sun from the rider's left) and the dim ground under it into one map */
+function paintShade(list, quality) {
+  const W = quality === 'low' ? 1536 : 2304, H = Math.round(W * (AREA.z1 - AREA.z0) / (AREA.x1 - AREA.x0)), k = W / (AREA.x1 - AREA.x0);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  const sx = -0.94, sz = -0.34; // the way the shadows fall
+  for (const t of list) {
+    const x = (t.x - AREA.x0) * k, y = (t.z - AREA.z0) * k, w = Math.abs(t.w) * 0.36 * k, L = t.h * 2.15 * k;
+    g.fillStyle = 'rgba(255,0,0,0.92)';
+    g.beginPath(); g.moveTo(x - sz * w, y + sx * w); g.lineTo(x + sx * L, y + sz * L); g.lineTo(x + sz * w, y - sx * w); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(0,150,0,0.5)';
+    g.beginPath(); g.arc(x, y, w * 1.5, 0, 6.3); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.anisotropy = 4;
+  SHADE.map.value = t;
+  SHADE.house = (x, z, r) => {
+    const X = (x - AREA.x0) * k, Y = (z - AREA.z0) * k, w = r * 0.85 * k, L = 11 * k;
+    g.fillStyle = 'rgba(255,0,0,0.9)'; g.beginPath(); g.moveTo(X, Y - w); g.lineTo(X + sx * L, Y - w * 0.4 + sz * L); g.lineTo(X + sx * L, Y + w * 0.4 + sz * L); g.lineTo(X, Y + w); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(0,170,0,0.8)'; g.fillRect(X - w * 1.25, Y - w * 1.25, w * 2.5, w * 2.5);
+    t.needsUpdate = true;
+  };
+}
+
 export function buildForest(scene, quality, grid) {
-  const count = { low: 3000, medium: 7000, high: 11000, ultra: 15000 }[quality] || 9000;
+  const count = { low: 7500, medium: 12000, high: 17000, ultra: 22000 }[quality] || 14000;
+  const outerN = { low: 3500, medium: 6000, high: 9000, ultra: 12000 }[quality] || 6000;
   const r = rng(1234);
-  const mat = treeMaterial();
-  // trees near the camera get the full branch-by-branch model, the rest a light copy of the same outline
-  const near = { low: 120, medium: 190, high: 250, ultra: 340 }[quality] || 220;
-  const spots = [[], []];
+  // only the trees right beside the rider are the full branch-by-branch model
+  const near = { low: 16, medium: 24, high: 30, ultra: 40 }[quality] || 26;
+  const cards = [];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  let n = 0, tries = 0;
   const liftClear = (x, z) => PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 9 && z > pk.z0 - 25 && z < pk.z1 + 25);
-  while (n < count && tries < count * 12) {
-    tries++;
-    const x = lerp(AREA.x0 + 20, AREA.x1 - 20, r()), z = lerp(AREA.z0 + 120, AREA.z1 - 60, r());
-    const y = height(x, z);
-    // tree line: fewer trees as the mountain climbs, clumps from noise
-    const alt = smooth(330, 560, y);
-    const clump = Math.sin(x * 0.013 + Math.sin(z * 0.011) * 2) * Math.cos(z * 0.009 - x * 0.004);
-    if (r() < alt * 0.97 || clump < -0.35 + alt * 0.4) continue;
-    const pa = parkAt(x, z);
-    if (pa && Math.abs(pa.d) < pa.p.hw + (pa.p.id === 'town' && pa.s > 110 ? 26 : 14)) continue; // the town run has houses down both sides
-    if (liftClear(x, z)) continue;
-    if (inTown(x, z)) continue;
-    if (Math.abs(x) < 26 && z < 140) continue;
-    if (ROCKS.length && ROCKS.some(k => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r2)) continue;
-    const e = 1.2;
-    const sl = Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e);
-    if (sl > 0.85) continue;
-    const sc = 0.65 + r() * 0.75;
+  const cells = new Map(), CELL = 32;
+  const plant = (x, z, y, sc, solid) => {
+    const v = r() < 0.4 ? 1 : 0, h = CARD_H * sc * (0.95 + r() * 0.35);
+    const t = { x, z, y: y - 0.09 * h, h, w: h * (0.5 + r() * 0.1) * (r() < 0.5 ? -1 : 1), v: Math.floor(r() * 4), tint: 0.9 + r() * 0.2, gv: v, e: null };
+    cards.push(t);
+    if (!solid) return;
     q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, r() * 6.28);
-    s.set(sc * (0.85 + r() * 0.3), sc * (0.9 + r() * 0.35), sc * (0.85 + r() * 0.3));
-    p.set(x, y - 0.3, z);
-    m.compose(p, q, s);
-    // firs in the sheltered valley, spruce higher up
-    const v = r() < 0.35 + 0.3 * (1 - alt) * (z > 1300 ? 1 : 0.4) ? 1 : 0;
-    spots[v].push({ x, z, e: m.elements.slice() });
+    const hs = h / CARD_H; s.set(hs, hs, hs);
+    t.e = m.compose(p.set(x, y - 0.3, z), q, s).elements.slice();
     grid.add(x, z, 0.55 * sc);
+    const key = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
+    (cells.get(key) || cells.set(key, []).get(key)).push(t);
+  };
+  const free = (x, z) => {
+    const pa = parkAt(x, z);
+    if (pa && Math.abs(pa.d) < pa.p.hw + (pa.p.id === 'town' && pa.s > 110 ? 26 : 5.5)) return false; // the town run has houses down both sides
+    if (liftClear(x, z) || inTown(x, z)) return false;
+    if (Math.abs(x) < 26 && z < 140) return false;
+    if (ROCKS.length && ROCKS.some(k => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r2)) return false;
+    const e = 1.2;
+    return Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e) < 0.9;
+  };
+  const clumpAt = (x, z) => Math.sin(x * 0.013 + Math.sin(z * 0.011) * 2) * Math.cos(z * 0.009 - x * 0.004) + 0.5 * Math.sin(x * 0.05 + 1.3) * Math.sin(z * 0.041 + x * 0.02);
+  let n = 0;
+  // a belt of trees down both sides of every run, in groups with gaps you can see the valley through
+  const belt = Math.round(count * 0.42), Ltot = PARKS.reduce((a, pk) => a + pk.L, 0);
+  for (const pk of PARKS) for (let i = 0, N = Math.round(belt * pk.L / Ltot); i < N; i++) {
+    const z = pk.z0 - 15 + r() * (pk.L + 20), side = r() < 0.5 ? -1 : 1, x = centerX(pk, z) + side * (pk.hw + 6 + 66 * Math.pow(r(), 1.6));
+    if (clumpAt(x * 1.7, z * 1.7) < -0.25 || !free(x, z)) continue;
+    const y = height(x, z), alt = smooth(560, 800, y);
+    if (r() < alt * 0.55) continue;
+    plant(x, z, y, (0.85 + r() * r() * 1.05) * (1 - 0.3 * alt), true); n++;
+  }
+  for (let tries = 0; n < count && tries < count * 8; tries++) {
+    const x = lerp(AREA.x0 + 20, AREA.x1 - 20, r()), z = lerp(AREA.z0 + 100, AREA.z1 - 20, r());
+    const y = height(x, z);
+    // tree line: fewer, smaller trees as the mountain climbs; clumps and open powder fields between them
+    const alt = smooth(480, 760, y);
+    if (r() < alt * 0.96 || clumpAt(x, z) < -0.3 + alt * 0.5 || !free(x, z)) continue;
+    plant(x, z, y, (0.6 + r() * r() * 0.95) * (1 - 0.35 * alt), true);
     n++;
   }
+  paintShade(cards, quality);
+  // the forest goes on past the edge of the resort, down the valley and up its sides
+  for (let i = 0, k = 0; k < outerN && i < outerN * 6; i++) {
+    const x = lerp(-2100, 2100, r()), z = lerp(-200, 3700, Math.pow(r(), 0.6));
+    if (x > AREA.x0 - 10 && x < AREA.x1 + 10 && z < AREA.z1 + 10) continue;
+    if (clumpAt(x * 0.6, z * 0.6) < -0.45) continue;
+    const y = outerY(x, z);
+    if (y < -60 || r() < smooth(380, 620, y)) continue;
+    plant(x, z, y, 0.9 + r() * 0.8, false); k++;
+  }
+  if (CARDS.tex) cardMeshes(scene, cards, quality, near);
+  const mat = NEAR.geos ? NEAR.mat : treeMaterial();
   const meshes = [0, 1].map(v => {
-    const mk = (lite) => {
-      const blend = !lite && NEAR.geos;
-      const im = new THREE.InstancedMesh(blend ? NEAR.geos[v] : pineGeometry(1, lite, v), blend ? NEAR.mat : mat, Math.max(1, spots[v].length));
-      im.frustumCulled = false; // spread over the whole mountain; the list is re-sorted as the camera moves
-      im.castShadow = !lite && quality !== 'low';
-      im.receiveShadow = false;
-      im.count = 0;
-      scene.add(im);
-      return im;
-    };
-    return { hi: mk(false), lo: mk(true), list: spots[v] };
+    const im = new THREE.InstancedMesh(NEAR.geos ? NEAR.geos[v] : pineGeometry(1, false, v), mat, 260);
+    im.frustumCulled = false; im.castShadow = false; im.receiveShadow = false; im.count = 0;
+    scene.add(im);
+    return im;
   });
   let lx = 1e9, lz = 1e9;
+  const R2 = (near + 5) ** 2;
   const update = (cam, force) => {
     const cx = cam.position.x, cz = cam.position.z;
-    if (!force && (cx - lx) ** 2 + (cz - lz) ** 2 < 24 * 24) return;
+    if (!force && (cx - lx) ** 2 + (cz - lz) ** 2 < 16) return;
     lx = cx; lz = cz;
-    const n2 = near * near;
-    for (const M of meshes) {
-      const H = M.hi.instanceMatrix.array, L = M.lo.instanceMatrix.array;
-      let h = 0, l = 0;
-      for (const t of M.list) {
-        if ((t.x - cx) ** 2 + (t.z - cz) ** 2 < n2) { H.set(t.e, h * 16); h++; }
-        else { L.set(t.e, l * 16); l++; }
-      }
-      M.hi.count = h; M.lo.count = l;
-      M.hi.instanceMatrix.clearUpdateRanges(); M.hi.instanceMatrix.addUpdateRange(0, h * 16);
-      M.lo.instanceMatrix.clearUpdateRanges(); M.lo.instanceMatrix.addUpdateRange(0, l * 16);
-      M.hi.instanceMatrix.needsUpdate = true; M.lo.instanceMatrix.needsUpdate = true;
+    const k = [0, 0], a = Math.ceil((near + 5) / CELL), ci = Math.floor(cx / CELL), cj = Math.floor(cz / CELL);
+    for (let i = -a; i <= a; i++) for (let j = -a; j <= a; j++) {
+      const c = cells.get((ci + i) + ',' + (cj + j));
+      if (c) for (const t of c) if ((t.x - cx) ** 2 + (t.z - cz) ** 2 < R2 && k[t.gv] < 260) meshes[t.gv].instanceMatrix.array.set(t.e, k[t.gv]++ * 16);
     }
+    meshes.forEach((im, v) => { im.count = k[v]; im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, Math.max(1, k[v]) * 16); im.instanceMatrix.needsUpdate = true; });
   };
-  update({ position: { x: 0, z: 0 } }, true);
   // birches around the jib garden
   const jib = PARKS.find(pk => pk.id === 'jib');
   const bc = 260;
@@ -475,7 +536,7 @@ export function buildForest(scene, quality, grid) {
   birch.instanceMatrix.needsUpdate = true;
   birch.computeBoundingSphere();
   scene.add(birch);
-  return { meshes, birch, update, near };
+  return { meshes, birch, update, near, count: cards.length };
 }
 
 // ------------------------------------------------------------------ textures for buildings and signs
@@ -497,7 +558,7 @@ export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat
   return t;
 }
 export function woodTexture(base = '#5a3b28') {
-  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=15', { tint: base });
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=16', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -612,7 +673,7 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=15', { srgb: false }), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=16', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];
@@ -629,7 +690,7 @@ let SWISS = null;
 export function swissMats() {
   if (SWISS) return SWISS;
   SWISS = {
-    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=15'), normalMap: photoTexture('tex/wood_n.jpg?v=15', { srgb: false }), vertexColors: true, roughness: 0.86 }),
+    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=16'), normalMap: photoTexture('tex/wood_n.jpg?v=16', { srgb: false }), vertexColors: true, roughness: 0.86 }),
     paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
     snow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x141a22, emissive: 0xffa24a, emissiveIntensity: 0.03, roughness: 0.08, metalness: 0.3 }),
@@ -786,6 +847,7 @@ export function buildVillage(scene, grid) {
     swissChalet(B, { x, y, z, ry, w, d, he, balconies: bal, plinth: he < 4 ? 0 : 2.5, sink: 2.4, seed: i + 7,
       ground: (lx, lz) => natural(x + lx * cs + lz * sn, z - lx * sn + lz * cs) - y });
     grid.add(x, z, 6.5);
+    if (SHADE.house) SHADE.house(x, z, 6);
   }
   const group = B.build(swissMats());
   group.name = 'village';
@@ -811,7 +873,7 @@ function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
       if (back) y = height(x, z + 0.02, false) - 0.05;
       else y = profile(p, s) + kickerHeight(f, s - (u >= f.L ? 0.0001 : 0), d) + 0.012;
       if (!back && kickerHeight(f, s - 0.0001, d) < 0.01) y = height(x, z, false) - 0.04;
-      pos.push(x, y, z); groom.push(1);
+      pos.push(x, y, z); groom.push(1, d);
     }
   }
   for (let i = 0; i < rows - 1; i++) for (let j = 0; j < nd; j++) {
@@ -820,7 +882,7 @@ function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('groom', new THREE.Float32BufferAttribute(groom, 1));
+  g.setAttribute('groom', new THREE.Float32BufferAttribute(groom, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   const mesh = new THREE.Mesh(g, mat);
@@ -832,6 +894,16 @@ function kickerMesh(p, f, mat, dyeMat, knuckle = true) {
   dye.position.set(cx0 + f.d, lipY + 0.005, p.z0 + f.s + f.L - 0.14);
   dye.rotation.x = -(f.theta * Math.PI / 180 - ang) ;
   const grp = new THREE.Group(); grp.add(mesh, dye);
+  // and down both edges of the take-off, so its shape reads from far up the run
+  const ep = [], ei = [], en = 14;
+  for (const sd of [-1, 1]) for (let i = 0; i <= en; i++) {
+    const s = f.s + f.L * (0.12 + 0.88 * i / en) - 0.01, d0 = f.d + sd * (f.W / 2 - 0.22), z = p.z0 + s;
+    for (const o of [-0.13, 0.13]) ep.push(cx0 + d0 + o, profile(p, s) + kickerHeight(f, s, d0 + o) + 0.03, z);
+    if (i < en) { const k = ep.length / 3 - 2; ei.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  }
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3)); eg.setIndex(ei); eg.computeVertexNormals();
+  grp.add(new THREE.Mesh(eg, dyeMat));
   if (!knuckle) return grp;
   // knuckle line
   const ks = f.s + f.L + f.gap;
@@ -1113,7 +1185,7 @@ function netTexture() {
 }
 export function buildFences(scene) {
   const pos = [], uv = [], idx = [], poles = [];
-  const H = 1.15, GAP = 5;
+  const H = 1.0, GAP = 5;
   for (const p of PARKS) {
     const [a, b] = fenceSpan(p);
     for (const side of [-1, 1]) {
@@ -1128,7 +1200,7 @@ export function buildFences(scene) {
         pos.push(x, y, z, x, y + H, z);
         uv.push(u, 0, u, H / 0.7);
         if (i > 0) idx.push(base - 2, base, base - 1, base - 1, base, base + 1);
-        poles.push([x, y, z]);
+        if (i % 4 === 0) poles.push([x, y, z]);
         prev = [x, z];
       }
     }
@@ -1140,10 +1212,16 @@ export function buildFences(scene) {
   g.computeVertexNormals();
   const net = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: netTexture(), alphaTest: 0.4, transparent: false, side: THREE.DoubleSide }));
   net.matrixAutoUpdate = false;
+  // the netting only shows as you come up to it, so from the piste you see trees and valley, not a red wall
+  net.material.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vNd;').replace('#include <project_vertex>', '#include <project_vertex>\nvNd = length(mvPosition.xyz);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vNd;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif (fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) < smoothstep(14.0, 30.0, vNd)) discard;');
+  };
   scene.add(net);
-  const pg = new THREE.CylinderGeometry(0.03, 0.035, H + 0.35, 5);
-  pg.translate(0, (H + 0.35) / 2, 0);
-  const pm = new THREE.InstancedMesh(pg, new THREE.MeshLambertMaterial({ color: 0xd9b45a }), poles.length);
+  const pg = new THREE.CylinderGeometry(0.03, 0.035, H + 0.75, 6);
+  pg.translate(0, (H + 0.75) / 2, 0);
+  const pm = new THREE.InstancedMesh(pg, new THREE.MeshLambertMaterial({ color: 0xe8661c }), poles.length);
   const m = new THREE.Matrix4();
   poles.forEach(([x, y, z], i) => { m.makeTranslation(x, y, z); pm.setMatrixAt(i, m); });
   pm.instanceMatrix.needsUpdate = true;

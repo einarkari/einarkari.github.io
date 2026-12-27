@@ -2,12 +2,13 @@
 // height(x, z) is exact and analytic; physics uses it directly and the meshes are sampled from it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PARKS } from './parks.js?v=15';
-import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=15';
+import { PARKS } from './parks.js?v=16';
+import { skyHorizon } from './skyline.js?v=16';
+import { clamp, smooth, lerp, fbm, ridged, vnoise } from './util.js?v=16';
 
 export const AREA = { x0: -1152, x1: 1152, z0: -256, z1: 2304 };
 export const BOUNDS = { x0: -1080, x1: 1080, z0: -180, z1: 2240 };
-const BLEND = 38; // metres over which a park's grooming blends into the natural slope
+const BLEND = 46; // metres over which a park's grooming blends into the natural slope
 /** the snow on a chalet roof: its top is this far above the straight line from the eaves to the ridge (world.js builds to it) */
 export const ROOF_T = 0.58;
 
@@ -45,6 +46,20 @@ for (const p of PARKS) {
     const s = s0 + i;
     acc += smooth(6, 24, s) * (1 - smooth(p.L - 40, p.L - 12, s));
     A[i] = acc;
+  }
+  // the pistes roll: in every open stretch the hill first falls away, then eases off before the next jump or rail
+  {
+    const edges = [[-200, 24], [p.L - 30, p.L + 200]];
+    for (const f of p.feats) edges.push([f.s - 26, f.s + (f.L || 0) + (f.gap || 0) + (f.len || 0) + (f.type === 'kick' || f.type === 'chalet' ? 46 : 8)]);
+    if (p.pipe) edges.push([p.pipe.s0 - 40, p.pipe.s0 + p.pipe.len + 40]);
+    edges.sort((a, b) => a[0] - b[0]);
+    let end = edges[0][1];
+    for (const [a, b] of edges.slice(1)) {
+      const len = a - end;
+      // adding this to the running total bends the profile but leaves both ends of the stretch where they were
+      if (len > 34) for (let i = 0; i <= n; i++) { const t = (s0 + i - end) / len; if (t > 0 && t < 1) A[i] += Math.min(7, len * 0.055) * Math.sin(Math.PI * t) ** 2; }
+      end = Math.max(end, b);
+    }
   }
   const total = A[Math.round(p.L - s0)] || acc;
   p.prof = new Float32Array(n + 1);
@@ -300,7 +315,9 @@ export function allRails() {
 }
 
 // ------------------------------------------------------------------ snow material
-const SNOW_GLSL = `
+/** past the resort the valley floor sinks into a sea of haze, the same haze the photographed ranges stand in */
+export const MIST_GLSL = p => `{ float mist = smoothstep(1900.0, 3300.0, length(${p}.xz - vec2(0.0, 1024.0))); gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(uMist, 1.0)).rgb, mist); }`;
+const SNOW_GLSL = /* glsl */`
 float fh21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float fvn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
   return mix(mix(fh21(i), fh21(i+vec2(1.0,0.0)), u.x), mix(fh21(i+vec2(0.0,1.0)), fh21(i+vec2(1.0,1.0)), u.x), u.y); }
@@ -311,28 +328,34 @@ float fsn(vec2 q){ return fvn(q*0.9)*0.5 + fvn(q*2.7)*0.3 + fvn(q*7.9)*0.2; }
 const TEX = {};
 /** 0 by day, 1 at night: floodlights on the groomed runs (set by the weather/time system) */
 export const FLOOD = { value: 0 };
+/** shadows of the whole forest, painted into one map when the trees are planted (world.js): red = shade on the sunny side
+ * of nothing, i.e. a tree's cast shadow; green = the dim ground under the branches. Real shadow maps only reach a short way
+ * round the rider, so this carries the long tree shadows across the pistes all the way down the mountain. */
+const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); blank.needsUpdate = true;
+export const SHADE = { map: { value: blank }, k: { value: 1 }, c: { value: new THREE.Vector3(0, 1e6, 0) }, r: { value: 0 } };
 export const texturesReady = (() => {
   const L = new THREE.TextureLoader();
-  const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; TEX[k] = t; })
+  const one = (k, url, srgb = true) => L.loadAsync(url).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = k === 'cord' ? 16 : 4; TEX[k] = t; })
     .catch(() => { const t = new THREE.DataTexture(new Uint8Array(srgb ? [224, 224, 224, 255] : [128, 128, 255, 255]), 1, 1); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; TEX[k] = t; });
-  return Promise.all([one('snow', 'tex/snow.jpg?v=15'), one('rock', 'tex/rock.jpg?v=15'), one('powder', 'tex/powder.jpg?v=15'), one('snowN', 'tex/powder_n.jpg?v=15', false), one('rockN', 'tex/rock_n.jpg?v=15', false)]);
+  return Promise.all([one('cord', 'tex/cord.jpg?v=16'), one('rock', 'tex/rock.jpg?v=16'), one('powder', 'tex/powder.jpg?v=16'), one('snowN', 'tex/powder_n.jpg?v=16', false), one('rockN', 'tex/rock_n.jpg?v=16', false)]);
 })();
 
 const SNOW_MEAN_GLSL = '#define SNOW_MEAN 0.79\n';
 export function makeSnowMaterial(opts = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
   mat.onBeforeCompile = sh => {
-    sh.uniforms.snowTex = { value: TEX.snow };
+    sh.uniforms.cordTex = { value: TEX.cord };
+    sh.uniforms.shadeTex = SHADE.map; sh.uniforms.shadeK = SHADE.k; sh.uniforms.shadeC = SHADE.c; sh.uniforms.shadeR = SHADE.r;
     sh.uniforms.rockTex = { value: TEX.rock };
     sh.uniforms.snowN = { value: TEX.snowN };
     sh.uniforms.powderTex = { value: TEX.powder };
     sh.uniforms.rockN = { value: TEX.rockN };
-    sh.uniforms.uFlood = FLOOD;
+    sh.uniforms.uFlood = FLOOD; sh.uniforms.uMist = { value: skyHorizon };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float groom;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 groom;\nvarying float vGroom;\nvarying float vLane;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);\nvGroom = groom.x;\nvLane = groom.y;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', SNOW_MEAN_GLSL + '#include <common>\nuniform float uFlood;\nuniform sampler2D snowTex;\nuniform sampler2D rockTex;\nuniform sampler2D snowN;\nuniform sampler2D powderTex;\nuniform sampler2D rockN;\nvarying float vGroom;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\n' + SNOW_GLSL)
+      .replace('#include <common>', SNOW_MEAN_GLSL + '#include <common>\nuniform float uFlood;\nuniform sampler2D cordTex;\nuniform sampler2D shadeTex;\nuniform float shadeK, shadeR;\nuniform vec3 uMist;\nuniform vec3 shadeC;\nuniform sampler2D rockTex;\nuniform sampler2D snowN;\nuniform sampler2D powderTex;\nuniform sampler2D rockN;\nvarying float vGroom;\nvarying float vLane;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nfloat gRock;\nfloat gPiste;\n' + SNOW_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float slope = 1.0 - normalize(vWNrm).y;
@@ -360,16 +383,31 @@ export function makeSnowMaterial(opts = {}) {
           rockT = mix(vec3(dot(rockT, vec3(0.333))), rockT, 0.45) * 0.6; // darker, colder basalt
           rockC = mix(rockC, rockT, 0.8 * (1.0 - smoothstep(250.0, 900.0, dist0)));
           rockC = mix(rockC, snow * 0.92, caught * 0.6);
-          // photo snow: corduroy on the groomed runs (lines run down the hill), soft wind texture elsewhere
-          float nearS = 1.0 - smoothstep(12.0, 90.0, dist0);
-          float sCord = dot(texture2D(snowTex, vWPos.xz / 3.2).rgb, vec3(0.333)) / 0.875;
+          // the groomed piste: photographed corduroy whose ridges follow the run's bends, in 5.6 m wide groomer passes
+          // with a soft seam between them. Off the piste: wind-worn powder.
+          gPiste = smoothstep(0.9, 0.97, vGroom + (fvn(vWPos.xz * 0.7) - 0.5) * 0.05);
           float sWild = dot(texture2D(powderTex, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 5.0).rgb, vec3(0.333)) / SNOW_MEAN;
-          snow *= mix(1.0, sCord, 0.55 * vGroom * nearS) * mix(1.0, sWild, 0.18 * (1.0 - vGroom) * (1.0 - smoothstep(30.0, 200.0, dist0)));
+          snow *= mix(1.0, sWild, 0.3 * (1.0 - gPiste) * (1.0 - smoothstep(30.0, 200.0, dist0)));
+          if (gPiste > 0.01) {
+            float laneW = vLane / 5.6, pass = floor(laneW), pf = fract(laneW);
+            float ph = fh21(vec2(pass, 3.7));
+            vec2 cuv = vec2(-vLane / 2.0 + ph, vWPos.z / 3.4 + ph * 7.0);
+            vec3 cordC = texture2D(cordTex, cuv).rgb / 0.61;
+            float worn = smoothstep(0.42, 0.78, fvn(vec2(vLane * 0.35, vWPos.z * 0.05) + 5.0)); // skied-off patches
+            float keep = mix(1.0, 0.35, worn);
+            float fadeC = 1.0 - smoothstep(60.0, 260.0, dist0);
+            snow *= mix(vec3(1.0), cordC, 0.62 * keep * gPiste * fadeC);
+            snow *= 1.0 + gPiste * ((ph - 0.5) * 0.05 - 0.10 * (1.0 - smoothstep(0.0, 0.035, min(pf, 1.0 - pf))));
+          }
+          // beyond the resort the ground is forest: dark spruce broken by snowy clearings, blurring to one tone far away
+          vec2 ot = max(vec2(-1152.0, -256.0) - vWPos.xz, vWPos.xz - vec2(1152.0, 2304.0));
+          float outer = smoothstep(-20.0, 60.0, max(ot.x, ot.y)) * (1.0 - smoothstep(380.0, 620.0, vWPos.y));
+          if (outer > 0.0) {
+            float stand = smoothstep(0.34, 0.56, fvn(vWPos.xz * 0.0045 + 2.0) * 0.65 + fvn(vWPos.xz * 0.017) * 0.35);
+            float crowns = mix(smoothstep(0.25, 0.7, fvn(vWPos.xz * 0.16)), 0.92, smoothstep(300.0, 1100.0, dist0));
+            snow = mix(snow, vec3(0.085, 0.115, 0.125), outer * (0.35 + 0.65 * stand) * crowns * 0.95);
+          }
           diffuseColor.rgb = mix(snow, rockC, gRock);
-          float fw = fwidth(vWPos.x * 4.0);
-          float cord = 0.5 + 0.5 * sin(vWPos.x * 25.13);
-          float pass = 0.5 + 0.5 * sin(vWPos.x * 1.31 + fvn(vWPos.xz*0.05) * 2.0);
-          diffuseColor.rgb *= 1.0 - vGroom * (0.03 * cord * (1.0 - smoothstep(0.12, 0.45, fw)) + 0.02 * pass);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
@@ -380,13 +418,13 @@ export function makeSnowMaterial(opts = {}) {
           float dist = length(cameraPosition - vWPos);
           float near = 1.0 - smoothstep(20.0, 140.0, dist);
           float k = mix(0.35, 0.9, gRock) * (0.35 + 0.65 * near);
-          float cx = cos(vWPos.x * 25.13) * vGroom * 0.12 * (1.0 - smoothstep(3.0, 12.0, dist));
-          vec3 dN = vec3(-gx * k - cx, 0.0, -gz * k);
+          k *= mix(1.0, 0.45, gPiste);
+          vec3 dN = vec3(-gx * k, 0.0, -gz * k);
           // photo detail from the Higgsfield snow and basalt: crystals and wind ripples up close, cracks in the rock faces
           vec2 sn = texture2D(snowN, vWPos.xz / 3.2).xy * 2.0 - 1.0;
           vec2 sn2 = texture2D(snowN, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 0.9).xy * 2.0 - 1.0;
           float nearN = 1.0 - smoothstep(6.0, 60.0, dist);
-          dN += vec3(sn.x + 0.6 * sn2.x, 0.0, -(sn.y + 0.6 * sn2.y)) * 0.35 * nearN * (1.0 - gRock);
+          dN += vec3(sn.x + 0.6 * sn2.x, 0.0, -(sn.y + 0.6 * sn2.y)) * mix(0.42, 0.14, gPiste) * nearN * (1.0 - gRock);
           if (gRock > 0.01) {
             vec3 an = abs(normalize(vWNrm)); an = pow(an, vec3(4.0)); an /= (an.x + an.y + an.z);
             vec2 rx = texture2D(rockN, vWPos.zy / 16.0).xy * 2.0 - 1.0, ry = texture2D(rockN, vWPos.xz / 16.0).xy * 2.0 - 1.0, rz = texture2D(rockN, vWPos.xy / 16.0).xy * 2.0 - 1.0;
@@ -394,6 +432,18 @@ export function makeSnowMaterial(opts = {}) {
             dN += rn * 1.1 * gRock * (1.0 - smoothstep(60.0, 500.0, dist));
           }
           normal = normalize(normal + mat3(viewMatrix) * dN);
+        }`)
+      .replace('#include <fog_fragment>', `#include <fog_fragment>
+        ${MIST_GLSL('vWPos')}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        {
+          vec2 suv = (vWPos.xz - vec2(${AREA.x0.toFixed(1)}, ${AREA.z0.toFixed(1)})) / vec2(${(AREA.x1 - AREA.x0).toFixed(1)}, ${(AREA.z1 - AREA.z0).toFixed(1)});
+          if (suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0) {
+            vec2 sh2 = texture2D(shadeTex, suv).rg;
+            float past = shadeR <= 0.0 ? 1.0 : smoothstep(shadeR * 0.8, shadeR * 0.97, length(vWPos.xz - shadeC.xz));
+            reflectedLight.directDiffuse *= 1.0 - 0.88 * sh2.r * shadeK * past;
+            reflectedLight.indirectDiffuse *= 1.0 - 0.45 * sh2.g;
+          }
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         {
@@ -420,12 +470,12 @@ function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
   const n = Math.round(size / step);
   const verts = (n + 1) * (n + 1);
   const pos = new Float32Array(verts * 3);
-  const groom = new Float32Array(verts);
+  const groom = new Float32Array(verts * 2);
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
     const k = j * (n + 1) + i;
     const x = x0 + i * step, z = z0 + j * step;
     pos[k * 3] = x; pos[k * 3 + 1] = fn(x, z); pos[k * 3 + 2] = z;
-    groom[k] = groomFn ? groomFn(x, z) : 0;
+    if (groomFn) { const gr = groomFn(x, z); groom[k * 2] = gr[0]; groom[k * 2 + 1] = gr[1]; }
   }
   const idx = [];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -444,10 +494,10 @@ function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
     edge.push(0);
     const extra = edge.length;
     P = new Float32Array((verts + extra) * 3); P.set(pos);
-    G = new Float32Array(verts + extra); G.set(groom);
+    G = new Float32Array((verts + extra) * 2); G.set(groom);
     edge.forEach((v, i) => {
       P[(verts + i) * 3] = pos[v * 3]; P[(verts + i) * 3 + 1] = pos[v * 3 + 1] - skirt; P[(verts + i) * 3 + 2] = pos[v * 3 + 2];
-      G[verts + i] = groom[v];
+      G[(verts + i) * 2] = groom[v * 2]; G[(verts + i) * 2 + 1] = groom[v * 2 + 1];
     });
     for (let i = 0; i < extra - 1; i++) {
       const a = edge[i], b = edge[i + 1], c = verts + i, d = verts + i + 1;
@@ -456,7 +506,7 @@ function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(P, 3));
-  g.setAttribute('groom', new THREE.BufferAttribute(G, 1));
+  g.setAttribute('groom', new THREE.BufferAttribute(G, 2));
   g.setIndex(idx);
   // normals from the exact height function (sharper than averaged triangle normals)
   const nrm = new Float32Array(P.length);
@@ -474,7 +524,8 @@ function gridGeometry(x0, z0, size, step, skip, skirt, fn, groomFn) {
   return g;
 }
 
-const groomAt = (x, z) => { const pa = parkAt(x, z); return pa ? pa.w : 0; };
+// how groomed the snow is here, and how far across the run (the groomer's lines follow the run's bends)
+const groomAt = (x, z) => { const pa = parkAt(x, z); return pa ? [pa.w, pa.d] : [0, x]; };
 const meshHeight = (x, z) => height(x, z, false);
 
 // The ground mesh near the camera, as built: which 64 m cells are fine and at what step, and the coarse step elsewhere.
@@ -572,21 +623,30 @@ export async function buildTerrain(scene, quality, onProgress = () => {}) {
   return { group, mat, lod, lodR: LODR };
 }
 
-/** the far mountains all around, at low detail */
-function outerGeometry() {
-  const x0 = -5200, z0 = -4200, size = 10400, step = 80;
-  const far = (x, z) => {
+/** the far ground all around, at low detail */
+const OUT = { x0: -5200, z0: -4200, size: 10400, step: 80 };
+const far = (x, z) => {
     const inside = x > AREA.x0 && x < AREA.x1 && z > AREA.z0 && z < AREA.z1;
     if (inside) return natural(x, z) - 4;
     const r = Math.hypot(x / 1.1, (z - 1000) / 1.4);
     let h = natural(clamp(x, -2400, 2400), clamp(z, -1500, 3000));
     h += 380 * smooth(1300, 2400, r) * (0.5 + 0.5 * ridged(x / 700, z / 700, 5));
     if (z > 2300 && Math.abs(x) < 1600) h = Math.min(h, natural(x, z) + 120 * smooth(2600, 4200, z) * ridged(x / 700, z / 700, 4));
-    // v2: past the foothills the ground sinks under the Blender peak ring (world.js), which makes the skyline
+    // past the foothills the ground sinks away under the photographed ranges (world.js), which make the skyline
     const rr = Math.hypot(x, z - 1024);
     return lerp(h, -80, smooth(2050, 2900, rr));
-  };
-  return gridGeometry(x0, z0, size, step, (x, z) => x > AREA.x0 + 40 && x < AREA.x1 - 40 && z > AREA.z0 + 40 && z < AREA.z1 - 40, 0, far, null);
+};
+/** height of that far ground as drawn (flat between its grid points), so trees out there stand on it */
+export function outerY(x, z) {
+  const u = (x - OUT.x0) / OUT.step, v = (z - OUT.z0) / OUT.step, i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+  const X = OUT.x0 + i * OUT.step, Z = OUT.z0 + j * OUT.step, S = OUT.step;
+  const hb = far(X + S, Z), hc = far(X, Z + S);
+  if (fu + fv <= 1) { const ha = far(X, Z); return ha + fu * (hb - ha) + fv * (hc - ha); }
+  const hd = far(X + S, Z + S); return hd + (1 - fu) * (hc - hd) + (1 - fv) * (hb - hd);
+}
+function outerGeometry() {
+  const { x0, z0, size, step } = OUT;
+  return gridGeometry(x0, z0, size, step, (x, z) => (x > AREA.x0 + 40 && x < AREA.x1 - 40 && z > AREA.z0 + 40 && z < AREA.z1 - 40) || Math.hypot(x, z - 1024) > 3500, 0, far, null);
 }
 
 // ------------------------------------------------------------------ jump design speeds

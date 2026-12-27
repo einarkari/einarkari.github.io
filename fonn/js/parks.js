@@ -13,7 +13,7 @@ const chalet = (s, d, o = {}) => ({ type: 'chalet', s, d, theta: 22, w: 8, len: 
 
 export const PARKS = [
   {
-    id: 'plumb', name: 'Lóðlína', sub: 'Plumb Line', cx: 40, z0: 120, z1: 1060, hw: 24, lift: 46,
+    id: 'plumb', name: 'Lóðlína', sub: 'Plumb Line', cx: 40, z0: 120, z1: 1060, hw: 40, lift: 62,
     level: 'Expert', color: '#ff5a36',
     blurb: 'Almost straight down from the summit shoulder. Six huge tables in a row on the steepest line on the mountain. Speed comes for free.',
     feats: [
@@ -22,13 +22,13 @@ export const PARKS = [
     ],
   },
   {
-    id: 'bigair', name: 'Tindur', sub: 'Summit Big Air', cx: -330, z0: 360, z1: 690, hw: 30, lift: -48,
+    id: 'bigair', name: 'Tindur', sub: 'Summit Big Air', cx: -330, z0: 360, z1: 690, hw: 44, lift: -62,
     level: 'Expert', color: '#ffb020',
     blurb: 'One kicker, one landing, all the air you can handle. A long straight run-in from the top station feeds the biggest jump on the mountain.',
     feats: [kick(150, 0, 22, 36, 14, 48, 12)],
   },
   {
-    id: 'slope', name: 'Norðurljós', sub: 'Slopestyle', cx: 280, z0: 980, z1: 1760, hw: 28, lift: 50,
+    id: 'slope', name: 'Norðurljós', sub: 'Slopestyle', cx: 280, z0: 980, z1: 1760, hw: 40, lift: 62,
     level: 'Advanced', color: '#5ee0b0',
     blurb: 'The full slopestyle course: a rail section up top, three stepped-up tables through the middle and a jib line before the final jump.',
     feats: [
@@ -39,14 +39,14 @@ export const PARKS = [
     ],
   },
   {
-    id: 'pipe', name: 'Hraun', sub: 'Superpipe', cx: -480, z0: 1060, z1: 1360, hw: 26, lift: -44,
+    id: 'pipe', name: 'Hraun', sub: 'Superpipe', cx: -480, z0: 1060, z1: 1360, hw: 32, lift: -50,
     level: 'Advanced', color: '#ff7a59',
     blurb: 'A 6.7 metre superpipe cut into the old lava ridge. Carve up the walls, boost out and spin back in.',
     pipe: { s0: 40, len: 220, F: 9, R: 6.6, H: 6.7 },
     feats: [],
   },
   {
-    id: 'jib', name: 'Birki', sub: 'Jib Garden', cx: -80, windK: 0.5, z0: 1220, z1: 1570, hw: 26, lift: -48,
+    id: 'jib', name: 'Birki', sub: 'Jib Garden', cx: -80, windK: 0.5, z0: 1220, z1: 1570, hw: 38, lift: -60,
     level: 'Intermediate', color: '#9fd36a',
     blurb: 'Rails, boxes and small hits through the birch trees. Lap it, link it, learn every slide.',
     feats: [
@@ -58,7 +58,7 @@ export const PARKS = [
     ],
   },
   {
-    id: 'yard', name: 'Grunnbúðir', sub: 'Basecamp Yard', cx: -250, windK: 0.5, z0: 1640, z1: 1965, hw: 24, lift: 44,
+    id: 'yard', name: 'Grunnbúðir', sub: 'Basecamp Yard', cx: -250, windK: 0.5, z0: 1640, z1: 1965, hw: 38, lift: 58,
     level: 'Beginner', color: '#6fc3ff',
     blurb: 'Right above the village. Small tables and wide boxes, the place to learn your first spins and grabs.',
     feats: [

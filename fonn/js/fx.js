@@ -44,7 +44,9 @@ export class Tracks {
     const k = l.head, o = k * 6;
     l.pos[o] = x0; l.pos[o + 1] = y0; l.pos[o + 2] = z0;
     l.pos[o + 3] = x1; l.pos[o + 4] = y1; l.pos[o + 5] = z1;
-    for (let j = 0; j < 2; j++) { const c = (k * 2 + j) * 4; l.col[c] = 0.42; l.col[c + 1] = 0.5; l.col[c + 2] = 0.64; l.col[c + 3] = a; }
+    // a cut groove: the wall away from the sun (which stays on the rider's left, +x) is in blue shade, the other catches light
+    const lit = x0 > x1 ? 0 : 1; // the edge nearer the sun is the shaded wall
+    for (let j = 0; j < 2; j++) { const c = (k * 2 + j) * 4, d = j === lit; l.col[c] = d ? 0.5 : 0.96; l.col[c + 1] = d ? 0.6 : 0.98; l.col[c + 2] = d ? 0.78 : 1; l.col[c + 3] = a * (d ? 1 : 0.7); }
     // The quad after the newest point must draw nothing. Its far end is the next free slot, which still holds an old
     // point (or the world origin before the buffer first fills), so fold that slot onto this point and make it clear;
     // the slot after it is cleared too, so the oldest piece of line can't reach forward to here either.
@@ -59,7 +61,7 @@ export class Tracks {
     // off the snow (jumps, rails, crashes): the line just stops, and the next touch starts a new one
     if (!on) { l.has = false; return; }
     if (l.has && l.last.distanceToSquared(p) < 0.35 * 0.35) return;
-    const w = 0.07, lift = 0.035;
+    const w = 0.055, lift = 0.03;
     const x0 = p.x + side.x * w, z0 = p.z + side.z * w, x1 = p.x - side.x * w, z1 = p.z - side.z * w;
     const S = this.surface;
     const y0 = (S ? S(x0, z0) : p.y) + lift, y1 = (S ? S(x1, z1) : p.y) + lift;
@@ -69,7 +71,7 @@ export class Tracks {
       this._put(l, l.pos[q], l.pos[q + 1], l.pos[q + 2], l.pos[q + 3], l.pos[q + 4], l.pos[q + 5], 0);
       this._put(l, x0, y0, z0, x1, y1, z1, 0);
     }
-    this._put(l, x0, y0, z0, x1, y1, z1, 0.6 + depth * 0.35);
+    this._put(l, x0, y0, z0, x1, y1, z1, 0.42 + depth * 0.45);
     l.last.copy(p); l.has = true; l.used = true;
     l.g.attributes.position.needsUpdate = true;
     l.g.attributes.color.needsUpdate = true;

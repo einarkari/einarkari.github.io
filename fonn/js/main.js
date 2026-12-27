@@ -1,24 +1,25 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=15';
-import { Atmos } from './atmos.js?v=15';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=15';
-import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=15';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=15';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=15';
-import { Life } from './life.js?v=15';
-import { PoolGame } from './pool.js?v=15';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=15';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=15';
-import { Rider } from './rider.js?v=15';
-import { Tracks, Spray, Snowfall } from './fx.js?v=15';
-import { Input } from './input.js?v=15';
-import { Sound } from './audio.js?v=15';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=15';
-import { Account, cleanName } from './account.js?v=15';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=15';
-import { Thumbs } from './thumbs.js?v=15';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=15';
+import { PARKS, SUMMIT } from './parks.js?v=16';
+import { Atmos } from './atmos.js?v=16';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
+import { treesReady, backdropReady, cardsReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
+import { Gates } from './gates.js?v=16';
+import { Life } from './life.js?v=16';
+import { PoolGame } from './pool.js?v=16';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=16';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=16';
+import { Rider } from './rider.js?v=16';
+import { Tracks, Spray, Snowfall } from './fx.js?v=16';
+import { Input } from './input.js?v=16';
+import { Sound } from './audio.js?v=16';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=16';
+import { Account, cleanName } from './account.js?v=16';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=16';
+import { Thumbs } from './thumbs.js?v=16';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=16';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -212,6 +213,7 @@ let lights = null;
 let me = null, rider = null, tracks = null, spray = null, wsnow = null;
 let minimapImg = null;
 let mapRuns = null;
+let gates = null;
 
 // coloured course ribbons drawn over the mountain on the park map
 function buildMapRuns(sc) {
@@ -253,7 +255,7 @@ function collectProps(roots) {
     PROPS.push({ o, r, off, p: new THREE.Vector3() });
   };
   for (const root of roots) {
-    if (root.isInstancedMesh || !root.visible) continue; // the bar is hidden until you walk in
+    if (root.isInstancedMesh || (root.geometry && root.geometry.isInstancedBufferGeometry) || !root.visible) continue; // the bar is hidden until you walk in
     if (root.children.length > 3) root.children.forEach(add); else add(root);
   }
 }
@@ -263,7 +265,7 @@ function cullProps(cam) {
 
 async function buildMountain() {
   const sc = W.scene;
-  const { env, sky } = makeSky(sc, renderer);
+  const { env, sky } = makeSky(sc, renderer, { photo: true });
   W.env = env; W.sky = sky;
   lights = makeLights(sc, quality);
   if (!renderer.shadowMap.enabled) lights.sun.castShadow = false;
@@ -297,6 +299,8 @@ async function buildMountain() {
   const ov = params.has('time') || params.has('wx') || params.has('aurora') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined, aurora: params.has('aurora') ? +params.get('aurora') : undefined } : null;
   atmos = new Atmos({ scene: sc, sky, lights, renderer, snow: wsnow, sunDir: SUN_DIR, override: ov });
   atmos.floodMats.push(FLOOD);
+  if (backdrop) atmos.skyline = backdrop.place;
+  gates = new Gates(sc, { shadows: quality !== 'low' });
   me = new Skier(career.look());
   me.setEnv(env);
   me.root.userData.keep = true;
@@ -314,7 +318,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=15').then(tpls => {
+  loadPeople('?v=16').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
@@ -346,7 +350,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await Promise.all([texturesReady, lookReady(career.look()), treesReady, backdropReady]);
+  await Promise.all([texturesReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -832,7 +836,7 @@ function showParks() {
   renderPinfo();
   aerialT = 0;
 }
-$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.00017; me.root.visible = true; showMenu('home'); };
+$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.00016; me.root.visible = true; showMenu('home'); };
 function parkAnchor(p) {
   if (p.id === 'summit') return new THREE.Vector3(SUMMIT.x, natural(SUMMIT.x, SUMMIT.z) + 30, SUMMIT.z);
   const s = p.L * ({ plumb: 0.5, bigair: 0.25, pipe: 0.4, slope: 0.3, jib: 0.4, yard: 0.4 }[p.id] || 0.35);
@@ -927,7 +931,7 @@ let run = null;
 let runAway = 0;
 let trickT = 0;
 let liftBar = null;
-let chaseYaw = 0;
+let chaseYaw = 0, camRoll = 0;
 let lastSpeedEvent = 0;
 
 // friends in a party start side by side at the gate instead of inside each other
@@ -943,7 +947,7 @@ function goRide(parkId) {
   townReturn = null;
   fadeThen(() => {
     leaveTownMode();
-    W.scene.fog.density = 0.00017;
+    W.scene.fog.density = 0.00016;
     me.root.visible = true;
     me.setLook(career.look());
     (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
@@ -1072,6 +1076,24 @@ function addTrick(name, pts, big) {
   showTrick({ n: name, p: '+' + fmtInt(pts), c: combo.n > 1 ? `Combo x${Math.min(8, combo.n)} · ${fmtInt(combo.pts)}` : '' });
   sound.trick(big);
   party.sendEvent({ k: 'trick', name, pts });
+}
+/** slalom gates: each one made keeps the combo alive and adds a few points, more for every gate in a row */
+let gateRow = 0;
+function passGates(x0, z0) {
+  if (rider.pos.z - z0 > 5 || rider.pos.z <= z0) return; // teleports and going uphill don't count
+  const c = Gates.crossed(x0, z0, rider.pos.x, rider.pos.z);
+  if (!c) return;
+  if (!c.hit) { gateRow = 0; return; }
+  gateRow++;
+  const pts = 20 + 5 * Math.min(8, gateRow - 1);
+  if (!combo) combo = { names: [], pts: 0, n: 0, t: 0, gates: 0 };
+  // gates count toward the multiplier one step for every three, so tricks still pay best
+  combo.gates = (combo.gates || 0) + 1;
+  combo.pts += pts;
+  if (combo.n === 0 || combo.gates % 3 === 0) combo.n++;
+  combo.t = Math.max(combo.t, 3.2);
+  showTrick({ n: gateRow > 1 ? `Gate x${gateRow}` : 'Gate', p: '+' + fmtInt(pts), c: combo.n > 1 ? `Combo x${Math.min(8, combo.n)} · ${fmtInt(combo.pts)}` : '' });
+  sound.gate(gateRow);
 }
 function bankCombo() {
   if (!combo) return;
@@ -1208,7 +1230,7 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) chaseYaw = yaw;
   else chaseYaw += wrapPi(yaw - chaseYaw) * (1 - Math.exp(-(rider.state === 'air' ? 2.2 : 4) * dt));
   // close behind the rider so they fill a good part of the screen (Settings > Camera scales it)
-  const dist = 2.9 * S.cam + Math.min(1.2, sp * 0.03), hgt = 1.25 * S.cam + Math.min(0.5, sp * 0.012);
+  const dist = 3.5 * S.cam + Math.min(1.4, sp * 0.035), hgt = 1.95 * S.cam + Math.min(0.6, sp * 0.015);
   _cv.set(rider.pos.x - Math.sin(chaseYaw) * dist, rider.pos.y + hgt, rider.pos.z - Math.cos(chaseYaw) * dist);
   // on the lift, sit off to the park side so the towers don't sweep through the view
   if (rider.state === 'lift' && rider.lift) { _cv.x -= rider.lift.L.side * 3.2; _cv.y += 0.8; }
@@ -1219,6 +1241,9 @@ function placeChase(snap = false, dt = 0.016) {
   if (W.camera.position.y < cg) W.camera.position.y = cg;
   _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 0.9, rider.pos.z + Math.cos(chaseYaw) * 1.7);
   W.camera.lookAt(_ct);
+  // lean a little with the rider in a carved turn
+  camRoll = damp(camRoll, rider.state === 'ground' ? rider.edge * Math.min(1, sp / 12) * 0.07 : 0, 5, dt || 0.016);
+  W.camera.rotateZ(-camRoll);
   const fov = 56 + Math.min(10, sp * 0.35);
   W.camera.fov = damp(W.camera.fov, fov, 3, dt || 0.016);
   W.camera.updateProjectionMatrix();
@@ -1238,7 +1263,9 @@ function ride(dt) {
   }
   input.hit('Space');
   input.hit('KeyK');
+  const gx = rider.pos.x, gz = rider.pos.z;
   rider.update(dt, inp);
+  if (rider.state === 'ground' || rider.state === 'air') passGates(gx, gz);
   // pose and place the model
   const P = rider.poseFor(inp);
   me.pose(P);
@@ -1387,7 +1414,7 @@ function enterTown(at = null) {
     townCam(true);
     state = 'town'; leaveMap();
     paused = false;
-    W.scene.fog.density = 0.00017;
+    W.scene.fog.density = 0.00016;
     input.enabled = true;
     input.clearHits();
     $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
@@ -1803,7 +1830,7 @@ function loop(now) {
   const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
   if (atmos && outside) {
     atmos.update(W.camera.position, { mapView: state === 'parks' });
-    updateBackdrop(performance.now() / 1000, atmos.night);
+    if (gates) gates.update(performance.now() / 1000);
     const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
     tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
     if (fences) fences.lamps.color.set(0x8a8f96).lerp(new THREE.Color(0xfff1c8), atmos.night).multiplyScalar(1 + atmos.night * 1.5);

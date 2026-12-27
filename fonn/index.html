@@ -125,7 +125,7 @@ input { font: inherit; color: var(--ink); background: rgba(255,255,255,0.07); bo
 #menuBg { position: fixed; inset: 0; z-index: 1; display: none; overflow: hidden; background: #27324d; pointer-events: none; }
 body.homebg #menuBg { display: block; }
 body.homebg .vignette { display: none; }
-#menuBg .ph { position: absolute; inset: -4%; background: url(img/menu-bg.jpg?v=15) 64% 42% / cover no-repeat; animation: mbKen 46s ease-in-out infinite alternate; will-change: transform; }
+#menuBg .ph { position: absolute; inset: -4%; background: url(img/menu-bg.jpg?v=16) 64% 42% / cover no-repeat; animation: mbKen 46s ease-in-out infinite alternate; will-change: transform; }
 #menuBg .sh { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(16,20,38,.62) 0%, rgba(16,20,38,.32) 34%, rgba(16,20,38,0) 58%), linear-gradient(0deg, rgba(12,16,32,.45) 0%, rgba(12,16,32,0) 26%), linear-gradient(180deg, rgba(12,16,32,.35) 0%, rgba(12,16,32,0) 16%); }
 #menuBg .sn { position: absolute; left: 0; right: -200px; top: -240px; bottom: 0; background-image: radial-gradient(circle, rgba(255,255,255,.9) 0 1.4px, transparent 2.2px), radial-gradient(circle, rgba(255,255,255,.7) 0 1px, transparent 1.8px), radial-gradient(circle, rgba(255,255,255,.8) 0 1.2px, transparent 2px); background-size: 200px 240px, 100px 120px, 200px 240px; background-position: 0 0, 40px 70px, 130px 170px; animation: mbSnow 15s linear infinite; opacity: .7; }
 #menuBg .sn.b { right: -400px; top: -480px; background-image: radial-gradient(circle, rgba(255,255,255,.95) 0 2.4px, transparent 3.4px), radial-gradient(circle, rgba(255,255,255,.9) 0 2px, transparent 3px); background-size: 400px 480px, 400px 480px; background-position: 70px 30px, 290px 300px; animation: mbSnowB 16s linear infinite; opacity: .5; filter: blur(.7px); }
@@ -362,7 +362,7 @@ body.touch .liftui { bottom: calc(190px + var(--sb)); }
 .help { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; font-size: 14px; }
 .help .key { color: #fff; }
 .toast { position: fixed; left: 50%; top: calc(80px + var(--st)); transform: translateX(-50%); z-index: 70; background: var(--cream); color: #121318; padding: 10px 18px; border-radius: 10px; font-weight: 700; box-shadow: 0 8px 30px rgba(0,0,0,0.35); animation: fin .2s; }
-.vignette { position: fixed; inset: 0; pointer-events: none; z-index: 5; background: radial-gradient(ellipse at center, transparent 55%, rgba(10,14,30,0.35)); }
+.vignette { position: fixed; inset: 0; pointer-events: none; z-index: 5; background: radial-gradient(ellipse at center, transparent 55%, rgba(10,14,30,0.16)); }
 .range { display: grid; grid-template-columns: 110px 1fr; gap: 12px; align-items: center; }
 select { font: inherit; color: var(--ink); background: #232733; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 
@@ -588,6 +588,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=15"></script>
+<script type="module" src="js/main.js?v=16"></script>
 </body>
 </html>
