@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me(uid) { return request.auth != null && request.auth.uid == uid; }
+
+    // each rider's saved game: only they can see or change it
+    match /fonn/{uid} {
+      allow read, write: if me(uid);
+    }
+
+    // the leaderboard: anyone can look, riders can only put up their own run, and only a better one
+    match /fonnBoard/{park}/runs/{uid} {
+      allow read: if true;
+      allow create, update: if me(uid)
+        && park in ['plumb', 'bigair', 'slope', 'pipe', 'jib', 'yard', 'town']
+        && request.resource.data.keys().hasOnly(['name', 'score', 'trick', 'at'])
+        && request.resource.data.keys().hasAll(['name', 'score', 'trick', 'at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 16
+        && request.resource.data.score is int
+        && request.resource.data.score > 0 && request.resource.data.score <= 1000000
+        && request.resource.data.trick is string && request.resource.data.trick.size() <= 60
+        && request.resource.data.at == request.time
+        && (resource == null || request.resource.data.score >= resource.data.score);
+      allow delete: if me(uid);
+    }
+  }
+}

@@ -1,9 +1,14 @@
-// All sound is made live with Web Audio: wind, carving snow, rails, landings, the lift and a calm lobby tune.
+// Sound effects are made live with Web Audio: wind, carving snow, rails, landings and the lift. The music is a playlist (music.js).
+import { Playlist } from './music.js?v=16';
+
+const MUSIC_MENU = 0.5, MUSIC_RIDE = 0.28; // quieter on the hill, so the snow and wind stay in front
+
 export class Sound {
   constructor() {
     this.ctx = null;
     this.vol = 0.8;
     this.musicOn = true;
+    this.playlist = new Playlist();
   }
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -29,7 +34,7 @@ export class Sound {
     this.grind = loop('bandpass', 3400, 6);
     this.hum = (() => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 52; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 160; const g = c.createGain(); g.gain.value = 0; o.connect(f); f.connect(g); g.connect(this.master); o.start(); return { g }; })();
     this.musicGain = c.createGain(); this.musicGain.gain.value = 0; this.musicGain.connect(this.master);
-    this._musicT = 0;
+    this.playlist.connect(c, this.musicGain);
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
   _set(node, v, t = 0.08) { if (node && this.ctx) node.gain.setTargetAtTime(v, this.ctx.currentTime, t); }
@@ -69,39 +74,11 @@ export class Sound {
   coins() { this.blip(1320, 0.08, 'sine', 0.1); setTimeout(() => this.blip(1760, 0.14, 'sine', 0.1), 70); }
   bail() { this.blip(180, 0.3, 'sawtooth', 0.06); this.thump(0.9); }
 
-  // a slow chord loop for the menus: original, generated on the fly
-  music(on) {
+  /** the playlist: full in the menus, lower while riding or walking round town */
+  music(menu) {
     if (!this.ctx) return;
-    this._musicWanted = on && this.musicOn;
-    this.musicGain.gain.setTargetAtTime(this._musicWanted ? 0.12 : 0, this.ctx.currentTime, 0.8);
-    if (this._musicWanted && !this._musicTimer) this._musicLoop();
+    this._set(this.musicGain, menu ? MUSIC_MENU : MUSIC_RIDE, 0.6);
+    this.playlist.set(this.musicOn);
   }
-  _musicLoop() {
-    const chords = [[57, 64, 67, 71], [53, 60, 64, 69], [48, 55, 59, 64], [55, 62, 66, 69]];
-    let i = 0;
-    const play = () => {
-      if (!this._musicWanted) { this._musicTimer = 0; return; }
-      const c = this.ctx, t = c.currentTime;
-      for (const n of chords[i % chords.length]) {
-        const o = c.createOscillator(); o.type = 'triangle';
-        o.frequency.value = 440 * Math.pow(2, (n - 69) / 12);
-        o.detune.value = (Math.random() - 0.5) * 8;
-        const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
-        const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 1.2); g.gain.exponentialRampToValueAtTime(0.0001, t + 4.6);
-        o.connect(f); f.connect(g); g.connect(this.musicGain); o.start(t); o.stop(t + 4.8);
-      }
-      // a soft bell melody on top
-      for (let k = 0; k < 3; k++) {
-        const ch = chords[i % chords.length];
-        const n = ch[(k * 2 + i) % 4] + 12;
-        const tt = t + 0.6 + k * 1.2;
-        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = 440 * Math.pow(2, (n - 69) / 12);
-        const g = c.createGain(); g.gain.setValueAtTime(0.0001, tt); g.gain.exponentialRampToValueAtTime(0.08, tt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, tt + 1.6);
-        o.connect(g); g.connect(this.musicGain); o.start(tt); o.stop(tt + 1.7);
-      }
-      i++;
-      this._musicTimer = setTimeout(play, 4200);
-    };
-    play();
-  }
+  setMusic(on) { this.musicOn = on; this.playlist.set(on && !!this.ctx); }
 }

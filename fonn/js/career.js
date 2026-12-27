@@ -151,7 +151,7 @@ export class Career {
       skin: 2,
       who: 0, // 0 = the man, 1 = the woman
       stats: { points: 0, tricks: 0, bestTrick: null, bestTrickPts: 0, airTime: 0, railDist: 0, distance: 0, topSpeed: 0, runs: 0, bails: 0 },
-      best: {}, day: '', ch: {}, chDone: {},
+      best: {}, bestTrick: {}, lastPark: '', day: '', ch: {}, chDone: {},
       settings: { quality: '', volume: 0.8, music: true, sens: 1, cam: 1 },
     };
   }
@@ -183,7 +183,21 @@ export class Career {
     for (const fn of this.listeners) fn(this.data);
   }
   /** replace everything (cloud save from an account) */
-  adopt(d) { if (d && d.v === 1) { this.data = { ...this._fresh(), ...d }; this._checkDay(); this.save(); } }
+  adopt(d) {
+    if (!d || d.v !== 1) return;
+    const settings = this.data.settings; // graphics and sound belong to the device, not the account
+    this.data = { ...this._fresh(), ...d, settings };
+    this._checkDay(); this.save();
+  }
+  /** a clean guest game, after signing out of an account */
+  reset() { this.adopt(this._fresh()); }
+  /** remember a run if it beats the best on that park; trick = its best trick */
+  best(park, score, trick) {
+    if (!(score > (this.data.best[park] || 0))) return false;
+    this.data.best[park] = score;
+    this.data.bestTrick[park] = trick || '';
+    return true;
+  }
 
   owns(id) { return this.data.owned.includes(id); }
   buy(ids, price) {

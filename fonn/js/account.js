@@ -23,6 +23,8 @@ export class Account {
     this.fb = null;
     this.user = null; // { uid, name, cloud }
     this.listeners = [];
+    this.named = false;  // cloud riders: has picked the rider name others see
+    this.synced = false; // cloud riders: the saved game has been fetched, so it is safe to write over it
     if (!this.cloud) {
       try { const u = JSON.parse(localStorage.getItem(LOCAL) || 'null'); if (u && u.uid && u.name) this.user = { ...u, cloud: false }; } catch (e) { /* none */ }
     }
@@ -39,10 +41,13 @@ export class Account {
       const [app, auth, fs] = await Promise.all([import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js')]);
       const a = app.initializeApp(FIREBASE_CONFIG);
       this.fb = { auth, fs, A: auth.getAuth(a), db: fs.getFirestore(a) };
+      if (FIREBASE_CONFIG.emulator) { auth.connectAuthEmulator(this.fb.A, 'http://127.0.0.1:9099', { disableWarnings: true }); fs.connectFirestoreEmulator(this.fb.db, '127.0.0.1', 8080); } // local tests
       await new Promise(res => {
         let first = true;
         auth.onAuthStateChanged(this.fb.A, u => {
-          this.user = u ? { uid: u.uid, name: cleanName(u.displayName || (u.email || '').split('@')[0]) || 'Rider', cloud: true } : null;
+          if (!u || !this.user || this.user.uid !== u.uid) this.named = this.synced = false;
+          // a Google name is a real name: it is only a stand-in until the rider picks one (see named)
+          this.user = u ? { uid: u.uid, name: cleanName(u.displayName) || 'Rider', cloud: true } : null;
           if (first) { first = false; res(); }
           this._emit();
         });
@@ -65,42 +70,56 @@ export class Account {
 
   async signUp(name, email, password) {
     const { auth, A } = this.fb;
+    name = cleanName(name);
+    if (name.length < 2) throw new Error('Pick a rider name with at least 2 letters.');
     const cred = await auth.createUserWithEmailAndPassword(A, email.trim(), password);
-    await auth.updateProfile(cred.user, { displayName: cleanName(name) });
-    this.user = { uid: cred.user.uid, name: cleanName(name), cloud: true };
+    await auth.updateProfile(cred.user, { displayName: name });
+    this.user = { uid: cred.user.uid, name, cloud: true };
+    this.named = true;
     this._emit();
   }
   async signInEmail(email, password) { const { auth, A } = this.fb; await auth.signInWithEmailAndPassword(A, email.trim(), password); }
   async signInGoogle() { const { auth, A } = this.fb; await auth.signInWithPopup(A, new auth.GoogleAuthProvider()); }
 
   async signOut() {
+    clearTimeout(this._t);
     if (this.fb && this.user && this.user.cloud) await this.fb.auth.signOut(this.fb.A);
     try { localStorage.removeItem(LOCAL); } catch (e) { /* ignore */ }
     this.user = null;
+    this.named = this.synced = false;
     this._emit();
   }
 
+  /** @returns false when the name is too short */
   rename(name) {
     name = cleanName(name);
-    if (!this.user || name.length < 2) return;
+    if (!this.user || name.length < 2) return false;
     this.user.name = name;
     if (!this.user.cloud) try { localStorage.setItem(LOCAL, JSON.stringify({ uid: this.user.uid, name })); } catch (e) { /* ignore */ }
-    else if (this.fb) this.fb.auth.updateProfile(this.fb.A.currentUser, { displayName: name }).catch(() => {});
+    else if (this.fb) { this.named = true; this.fb.auth.updateProfile(this.fb.A.currentUser, { displayName: name }).catch(() => {}); }
     this._emit();
+    return true;
   }
 
+  /** the saved game of a cloud account, or null for a new one */
   async loadSave() {
     if (!this.fb || !this.user || !this.user.cloud) return null;
-    const { fs, db } = this.fb;
-    const s = await fs.getDoc(fs.doc(db, 'fonn', this.user.uid));
-    return s.exists() ? s.data().save : null;
+    const { fs, db } = this.fb, uid = this.user.uid;
+    const s = await fs.getDoc(fs.doc(db, 'fonn', uid));
+    if (!this.user || this.user.uid !== uid) return null;
+    this.synced = true;
+    if (!s.exists()) return null;
+    const d = s.data();
+    if (d.named) { this.named = true; if (d.name && d.name !== this.user.name) { this.user.name = d.name; this._emit(); } }
+    return d.save || null;
   }
   saveCloud(data) {
-    if (!this.fb || !this.user || !this.user.cloud) return;
+    if (!this.fb || !this.user || !this.user.cloud || !this.synced) return;
     clearTimeout(this._t);
     this._t = setTimeout(() => {
+      if (!this.user) return;
       const { fs, db } = this.fb;
-      fs.setDoc(fs.doc(db, 'fonn', this.user.uid), { save: data, name: this.user.name, at: fs.serverTimestamp() }, { merge: true }).catch(e => console.warn('cloud save failed', e));
+      fs.setDoc(fs.doc(db, 'fonn', this.user.uid), { save: data, name: this.user.name, named: this.named, at: fs.serverTimestamp() }).catch(e => console.warn('cloud save failed', e));
     }, 2000);
   }
 }

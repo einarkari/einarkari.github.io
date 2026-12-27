@@ -17,6 +17,7 @@ import { Input } from './input.js?v=16';
 import { Sound } from './audio.js?v=16';
 import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=16';
 import { Account, cleanName } from './account.js?v=16';
+import { Board } from './board.js?v=16';
 import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=16';
 import { Thumbs } from './thumbs.js?v=16';
 import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=16';
@@ -39,6 +40,7 @@ let quality = params.get('q') || S.quality || (isTablet ? 'low' : 'high');
 if (!QUALITY[quality]) quality = 'high';
 SKIER_OPTS.lite = quality === 'low';
 const account = new Account();
+const board = new Board(account);
 const sound = new Sound();
 sound.setVolume(S.volume);
 sound.musicOn = S.music;
@@ -330,7 +332,7 @@ async function boot() {
   progress(0.02, 'Waxing skis…');
   try { await Promise.race([Promise.all([document.fonts.load('40px "Permanent Marker"'), document.fonts.load('600 16px "DM Sans"')]), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* draw with fallbacks */ }
   await account.init();
-  if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
+  if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); if (account.named) postBests(); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
   await Promise.all([texturesReady, skylineReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
@@ -348,6 +350,7 @@ async function boot() {
     $('loading').classList.add('out');
     setTimeout(() => { $('loading').hidden = true; }, 700);
     showMenu('home');
+    if (account.user && account.user.cloud && account.synced && !account.named) openSignIn(); // left before picking a rider name
     const code = normCode(params.get('party') || '');
     if (code.length === 5) { history.replaceState(null, '', location.pathname); pendingJoin = code; openParty(); }
   };
@@ -375,11 +378,13 @@ function showMenu(t = tab) {
 function setTab(t) {
   tab = t;
   $('menu').classList.toggle('home', t === 'home');
+  $('menu').classList.toggle('board', t === 'board');
   for (const b of document.querySelectorAll('.nav .tab')) b.classList.toggle('on', b.dataset.tab === t);
   for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== t;
   preview = null;
   L.sk.setLook(career.look());
   if (t === 'home') renderHome();
+  if (t === 'board') renderBoard();
   if (t === 'locker') renderLocker();
   if (t === 'shop') renderShop();
   if (t === 'profile') renderProfile();
@@ -388,17 +393,16 @@ for (const b of document.querySelectorAll('.nav .tab')) b.onclick = () => { soun
 
 function refreshTop() {
   $('coins').textContent = fmtInt(career.data.coins);
-  $('riderName').textContent = account.signedIn ? account.name : 'Rider';
+  $('acctName').textContent = account.signedIn ? account.name : 'Sign in';
   const inParty = party.active;
   $('partyBadge').hidden = !inParty;
   $('partyBadge').textContent = party.players.length;
-  $('modeName').textContent = inParty ? 'Party' : 'Solo';
-  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all seven parks';
+  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Pick a run and drop in';
   $('partyCardT').textContent = inParty ? `Party ${party.code}` : 'Ride with friends';
-  $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Make a party of up to 10 riders' : 'Sign in to make a party');
+  $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Parties of up to 10' : 'Sign in to make a party');
 }
 career.onChange(d => { if (state === 'menu') refreshTop(); account.saveCloud(d); });
-account.onChange(() => { refreshTop(); if (tab === 'profile' && state === 'menu') renderProfile(); });
+account.onChange(() => { refreshTop(); if (state !== 'menu') return; if (tab === 'profile') renderProfile(); if (tab === 'home') renderHome(); if (tab === 'board') renderBoard(); });
 
 function renderHome() {
   const ch = todaysChallenges();
@@ -407,11 +411,103 @@ function renderHome() {
     const p = Math.min(1, (career.data.ch[c.id] || 0) / c.goal);
     return `<div class="row ${done ? 'done' : ''}"><span>${esc(c.text)}</span><span class="coin">${c.reward}</span><span class="p"><i style="width:${p * 100}%"></i></span></div>`;
   }).join('');
+  renderTop3();
 }
+
+// ---------------- leaderboard: the top 10 on each slope, and the top 3 on the lobby's own card
+const lastPark = () => parkById(career.data.lastPark) || parkById('slope');
+const isMe = r => account.user && r.uid === account.user.uid;
+let boardPark = null, top3For = '';
+function renderTop3() {
+  const row = (n, name, score, me) => `<div class="tr ${me ? 'me' : ''}"><i>${n}</i><span>${esc(name)}</span><b>${fmtInt(score)}</b></div>`;
+  if (!board.online) { // no online board: the rider's own best slopes
+    const own = PARKS.filter(p => career.data.best[p.id]).sort((a, b) => career.data.best[b.id] - career.data.best[a.id]).slice(0, 3);
+    $('top3T').textContent = 'Your best runs';
+    $('top3').innerHTML = own.map((p, i) => row(i + 1, p.name, career.data.best[p.id])).join('') || '<p>Finish a slope to set your first score.</p>';
+    return;
+  }
+  const p = lastPark(), key = top3For = p.id;
+  $('top3T').textContent = `Top 3 on ${p.name}`;
+  if (!$('top3').firstChild) $('top3').innerHTML = '<p>Loading…</p>';
+  board.top(p.id).then(rows => {
+    if (top3For !== key) return;
+    $('top3').innerHTML = rows.slice(0, 3).map((r, i) => row(i + 1, isMe(r) ? 'You' : r.name, r.score, isMe(r))).join('') || '<p>No scores here yet. Be the first.</p>';
+  }).catch(() => { if (top3For === key) $('top3').innerHTML = '<p>Can’t reach the leaderboard right now.</p>'; });
+}
+function openBoard(p) { boardPark = p || lastPark(); showMenu('board'); }
+async function renderBoard() {
+  const p = boardPark = boardPark || lastPark();
+  $('bdTabs').innerHTML = PARKS.map(q => `<button data-p="${q.id}" class="${q === p ? 'on' : ''}"><i style="background:${q.color}"></i><span>${esc(q.name)}<small>${esc(q.sub)}</small></span></button>`).join('');
+  for (const b of $('bdTabs').children) b.onclick = () => { sound.click(); boardPark = parkById(b.dataset.p); renderBoard(); };
+  $('bdName').textContent = p.name;
+  const row = (n, name, sub, score, me) => `<div class="rw ${me ? 'me' : 'p' + n}"><b class="mk">${n}</b><span>${esc(name)}<small>${esc(sub || '')}</small></span><b class="mk s">${fmtInt(score)}</b></div>`;
+  const mine = career.data.best[p.id] || 0, list = $('bdList'), foot = $('bdFoot');
+  foot.innerHTML = '';
+  if (!board.online) {
+    list.innerHTML = `<p class="msg">The online leaderboard isn’t open yet. Your best runs are kept on this device.</p>${mine ? row('', 'You', career.data.bestTrick[p.id], mine, true) : ''}`;
+    return;
+  }
+  list.innerHTML = '<p class="msg">Loading…</p>';
+  try {
+    const rows = await board.top(p.id);
+    if (boardPark !== p) return;
+    list.innerHTML = rows.map((r, i) => row(i + 1, isMe(r) ? 'You' : r.name, r.trick, r.score, isMe(r))).join('') || '<p class="msg">Nobody has a score on this slope yet. Finish a run to be the first.</p>';
+    if (!account.signedIn) {
+      foot.innerHTML = `<span>${mine ? `Your best here is ${fmtInt(mine)}. ` : ''}Sign in to put your runs on the board.</span><button class="cta sm"><span>Sign in</span><span class="arr">↗</span></button>`;
+      foot.querySelector('button').onclick = () => { sound.click(); openSignIn(); };
+    } else if (mine && !rows.some(isMe)) {
+      const n = await board.rank(p.id, mine);
+      if (boardPark === p) foot.innerHTML = row(n, 'You', career.data.bestTrick[p.id], mine, true);
+    }
+  } catch (e) {
+    if (boardPark !== p) return;
+    list.innerHTML = '<p class="msg">Can’t reach the leaderboard right now.</p><button class="btn">Try again</button>';
+    list.querySelector('button').onclick = () => renderBoard();
+  }
+}
+/** put every best run of this rider on the board (after signing in, or a new name) */
+async function postBests() {
+  try {
+    const put = await Promise.all(PARKS.filter(p => career.data.best[p.id]).map(p => board.submit(p.id, career.data.best[p.id], career.data.bestTrick[p.id])));
+    if (put.some(Boolean) && state === 'menu') { if (tab === 'home') renderTop3(); if (tab === 'board') renderBoard(); }
+  } catch (e) { console.warn('leaderboard', e); }
+}
+
+// ---------------- music player: in the lobby and on the pause screen
+function renderPlayers() {
+  const pl = sound.playlist, on = sound.musicOn;
+  for (const el of document.querySelectorAll('.player')) {
+    el.classList.toggle('off', !on);
+    el.querySelector('span').lastChild.textContent = pl.track.title;
+    el.querySelector('em').textContent = on ? 'Now playing' : 'Paused';
+    el.querySelector('[data-m=play]').setAttribute('aria-label', on ? 'Pause music' : 'Play music');
+  }
+}
+function setMusicOn(on) { S.music = on; sound.setMusic(on); career.save(); renderPlayers(); }
+for (const el of document.querySelectorAll('.player')) {
+  const ic = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+  el.innerHTML = `<i class="eq"><b></b><b></b><b></b><b></b></i><span><em></em>-</span>
+    <button data-m="prev" aria-label="Song before">${ic('M7 5 V19 M19 5 L10 12 L19 19 Z')}</button>
+    <button data-m="play">${ic('M9 5 V19 M15 5 V19').replace('<svg', '<svg class="pa"')}${ic('M8 5 L19 12 L8 19 Z').replace('<svg', '<svg class="pl"')}</button>
+    <button data-m="next" aria-label="Next song">${ic('M17 5 V19 M5 5 L14 12 L5 19 Z')}</button>`;
+  el.onclick = e => {
+    const b = e.target.closest('[data-m]'); if (!b) return;
+    if (b.dataset.m === 'play') { setMusicOn(!sound.musicOn); return; }
+    if (!sound.musicOn) setMusicOn(true);
+    sound.playlist[b.dataset.m]();
+  };
+}
+sound.playlist.onChange(renderPlayers);
+renderPlayers();
 
 $('rideBtn').onclick = () => { sound.click(); showParks(); };
 $('partyCard').onclick = () => { sound.click(); openParty(); };
 $('lockerCard').onclick = () => { sound.click(); setTab('locker'); };
+$('boardCard').onclick = () => { sound.click(); openBoard(); };
+$('top3Card').onclick = () => { sound.click(); openBoard(); };
+$('coins').onclick = () => { sound.click(); setTab('shop'); };
+$('brand').onclick = () => { sound.click(); setTab('home'); };
+$('acctBtn').onclick = () => { sound.click(); if (account.signedIn) setTab('profile'); else openSignIn(); };
 $('partyBtn').onclick = () => { sound.click(); if (!$('drawer').hidden) closeDrawer(); else openParty(); };
 $('settingsBtn').onclick = () => { sound.click(); openSettings(); };
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => { sound.click(); ({ howto: openHowTo, settings: openSettings, credits: openCredits })[b.dataset.open](); };
@@ -524,8 +620,8 @@ function renderProfile() {
     ${row('Air time', (st.airTime | 0) + ' s')}${row('Rails slid', (st.railDist | 0) + ' m')}${row('Distance skied', (st.distance / 1000).toFixed(1) + ' km')}${row('Top speed', Math.round(st.topSpeed * 3.6) + ' km/h')}${row('Bails', st.bails)}
     <div class="caps" style="margin-top:8px">Best runs</div>${best}</div>`;
   if ($('pfIn')) $('pfIn').onclick = () => openSignIn();
-  if ($('pfOut')) $('pfOut').onclick = async () => { if (party.active) party.leave(); await account.signOut(); renderProfile(); refreshTop(); };
-  if ($('pfSave')) $('pfSave').onclick = () => { account.rename($('pfName').value); party.updateMe(meInfo()); toast('Name saved'); };
+  if ($('pfOut')) $('pfOut').onclick = async () => { if (party.active) party.leave(); await signOut(); renderProfile(); refreshTop(); };
+  if ($('pfSave')) $('pfSave').onclick = () => { if (!account.rename($('pfName').value)) { toast('Use at least 2 letters'); return; } party.updateMe(meInfo()); career.save(); postBests(); toast('Name saved'); };
 }
 
 // ------------------------------------------------------------------ modals
@@ -558,7 +654,7 @@ function openCredits() {
   modal(`<div class="mk">Credits</div>
     <p>Fönn is made by Einar Kári for einarkari.com. Built with three.js.</p>
     <p>The rider's clothes and gear and the snowy spruce trees are modelled in Blender. Snow, rock, fabric, bark, wood and corrugated iron textures are generated with Higgsfield.</p>
-    <p>Fonts: Permanent Marker (Apache 2.0) and DM Sans (Open Font License). Every sound and the lodge music are made live in your browser.</p>
+    <p>Fonts: Permanent Marker (Apache 2.0) and DM Sans (Open Font License). The songs are made with ElevenLabs Music on Higgsfield. Every other sound is made live in your browser.</p>
     <p>Parties travel through free public message relays (EMQX and HiveMQ).</p>
     <button class="btn" onclick="document.getElementById('modal').hidden=true">Close</button>`);
 }
@@ -566,40 +662,90 @@ function openSettings() {
   modal(`<div class="mk">Settings</div>
     <div class="range"><span>Graphics</span><select id="stQ">${['low', 'medium', 'high', 'ultra'].map(q => `<option value="${q}" ${q === quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}${q === 'low' ? ' (best for iPad)' : ''}</option>`).join('')}</select></div>
     <div class="range"><span>Volume</span><input type="range" id="stV" min="0" max="1" step="0.05" value="${S.volume}" style="padding:0"></div>
-    <div class="range"><span>Lodge music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
+    <div class="range"><span>Music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
     <div class="range"><span>Camera</span><select id="stC"><option value="0.8" ${S.cam == 0.8 ? 'selected' : ''}>Close</option><option value="1" ${S.cam == 1 ? 'selected' : ''}>Normal</option><option value="1.3" ${S.cam == 1.3 ? 'selected' : ''}>Far</option></select></div>
     <p id="stNote" style="color:var(--dim);font-size:14px"></p>
     <button class="btn" id="stClose">Done</button>`);
   $('stV').oninput = e => { S.volume = +e.target.value; sound.setVolume(S.volume); career.save(); };
-  $('stM').onchange = e => { S.music = e.target.value === '1'; sound.musicOn = S.music; sound.music(state === 'menu'); career.save(); };
+  $('stM').onchange = e => setMusicOn(e.target.value === '1');
   $('stC').onchange = e => { S.cam = +e.target.value; career.save(); };
   $('stQ').onchange = e => { S.quality = e.target.value; career.save(); $('stNote').innerHTML = 'New graphics settings apply after a reload. <button class="btn" onclick="location.reload()">Reload now</button>'; };
   $('stClose').onclick = closeModal;
 }
 
-function openSignIn(after) {
-  if (account.cloud) {
-    modal(`<div class="mk">Sign in</div><p>Sign in to make parties and ride with friends. Your gear and flakes are saved to your account.</p>
-      <input id="siName" placeholder="Rider name (new accounts)" maxlength="16"><input id="siEmail" type="email" placeholder="Email"><input id="siPass" type="password" placeholder="Password">
-      <div class="err" id="siErr"></div>
-      <div class="row"><button class="btn hot" id="siIn">Sign in</button><button class="btn" id="siUp">Create account</button></div>
-      <button class="btn" id="siG">Continue with Google</button><button class="btn" id="siX">Not now</button>`);
-    const run = async fn => { try { $('siErr').textContent = ''; await fn(); closeModal(); refreshTop(); if (after) after(); } catch (e) { $('siErr').textContent = account.errorText(e); } };
-    $('siIn').onclick = () => run(() => account.signInEmail($('siEmail').value, $('siPass').value));
-    $('siUp').onclick = () => run(() => account.signUp($('siName').value || 'Rider', $('siEmail').value, $('siPass').value));
-    $('siG').onclick = () => run(() => account.signInGoogle());
-  } else {
-    modal(`<div class="mk">Sign in</div><p>Pick a rider name. Friends see it in parties and above your head on the mountain. Your profile is kept on this device.</p>
-      <input id="siName" placeholder="Rider name" maxlength="16" autocomplete="nickname">
-      <div class="err" id="siErr"></div>
-      <button class="cta sm" id="siIn"><span>Sign in</span><span class="arr">↗</span></button>
-      <button class="btn" id="siX">Not now</button>`);
-    const go = () => { try { account.signInLocal($('siName').value); closeModal(); refreshTop(); toast(`Welcome, ${account.name}`); if (after) after(); } catch (e) { $('siErr').textContent = e.message; } };
-    $('siIn').onclick = go;
-    $('siName').onkeydown = e => { if (e.key === 'Enter') go(); };
-    setTimeout(() => $('siName') && $('siName').focus(), 50);
-  }
-  $('siX').onclick = () => { closeModal(); pendingJoin = ''; };
+// ---------------- signing in: the rider on the left, the form on the right (over the lobby or the finish screen)
+let signing = false;
+function closeSignIn() { signing = false; $('signin').hidden = true; $('signin').innerHTML = ''; document.body.classList.remove('signing'); }
+/** @param after called once signed in; @param mode 'up' = new account, 'in' = existing one */
+function openSignIn(after, mode = 'up') {
+  signing = true;
+  document.body.classList.add('signing');
+  const el = $('signin'), cloud = account.cloud, pickName = cloud && account.signedIn; // signed in with Google, no rider name yet
+  const arrow = '<svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg>';
+  const field = (id, ph, type, auto, more = '') => `<input id="${id}" type="${type}" placeholder="${ph}" aria-label="${ph}" autocomplete="${auto}" ${more}>`;
+  const nameField = field('siName', 'Rider name', 'text', 'nickname', 'maxlength="16"');
+  const text = !cloud ? ['Pick a rider name', 'Friends see it in parties and above your head on the mountain. Your profile is kept on this device.', 'Sign in']
+    : pickName ? ['Pick a rider name', 'This is the name everyone sees on the leaderboard and on the mountain.', 'Save name']
+      : mode === 'up' ? ['Join the leaderboard', 'Sign in and your best run on every slope counts. Your gear and flakes follow you to any device.', 'Create account']
+        : ['Welcome back', 'Sign in with the email you used before.', 'Sign in'];
+  el.innerHTML = `<form class="sg" novalidate>
+    <h2 class="mk">${text[0]}</h2><p>${text[1]}</p>
+    ${cloud && !pickName ? '<button type="button" class="gb" id="siG"><svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.4z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3a11.5 11.5 0 0 0 10.2 6.3z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5.1c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 6.8l3.8 3C6.5 7.1 9 5.1 12 5.1z"/></svg>Continue with Google</button><div class="or">or use your email</div>' : ''}
+    ${!cloud || pickName || mode === 'up' ? nameField : ''}
+    ${cloud && !pickName ? field('siEmail', 'Email', 'email', 'email') + field('siPass', 'Password', 'password', mode === 'up' ? 'new-password' : 'current-password') : ''}
+    <div class="err" id="siErr" role="alert"></div>
+    <button class="cta" id="siGo"><span>${text[2]}</span>${arrow}</button>
+    <div class="lnk">${cloud && !pickName ? `<button type="button" id="siSwap">${mode === 'up' ? 'I already have an account' : 'Make a new account'}</button>` : ''}<button type="button" id="siX">${pickName ? 'Sign out' : 'Keep playing as a guest'}</button></div>
+  </form>`;
+  el.hidden = false;
+  let busy = false;
+  const run = async fn => {
+    if (busy) return;
+    busy = true; $('siErr').textContent = ''; $('siGo').disabled = true;
+    try {
+      await fn();
+      if (account.user.cloud) await fetchSave();
+      if (account.user.cloud && !account.named) { openSignIn(after); return; }
+      closeSignIn(); refreshTop();
+      career.save(); postBests();
+      party.updateMe(meInfo());
+      toast(`Welcome, ${account.name}`);
+      if (after) after();
+    } catch (e) { if ($('siErr')) { $('siErr').textContent = account.errorText(e); $('siGo').disabled = false; } } finally { busy = false; }
+  };
+  el.firstChild.onsubmit = e => {
+    e.preventDefault(); sound.click();
+    const v = id => $(id) ? $(id).value : '';
+    run(async () => {
+      if (!cloud) account.signInLocal(v('siName'));
+      else if (pickName) { if (!account.rename(v('siName'))) throw new Error('Pick a rider name with at least 2 letters.'); }
+      else if (mode === 'up') await account.signUp(v('siName'), v('siEmail'), v('siPass'));
+      else await account.signInEmail(v('siEmail'), v('siPass'));
+    });
+  };
+  if ($('siG')) $('siG').onclick = () => run(() => account.signInGoogle());
+  if ($('siSwap')) $('siSwap').onclick = () => openSignIn(after, mode === 'up' ? 'in' : 'up');
+  $('siX').onclick = async () => { closeSignIn(); pendingJoin = ''; if (pickName) { await signOut(); refreshTop(); } };
+}
+/** after signing in: the account's saved game replaces the guest's, but keeps any better runs just made as a guest */
+async function fetchSave() {
+  if (account.synced) return;
+  const guest = career.data, d = await account.loadSave();
+  if (!d) return; // a new account carries on with the game played so far
+  career.adopt(d);
+  for (const id in guest.best) career.best(id, guest.best[id], (guest.bestTrick || {})[id]);
+  L.sk.setLook(career.look());
+  if (me) me.setLook(career.look());
+  if (rider) { rider.stats = career.skiStats(); rider.board = career.look().skis.kind === 'board'; }
+}
+/** the next person on this device starts clean instead of with this rider's scores */
+async function signOut() {
+  const cloud = account.user && account.user.cloud;
+  await account.signOut();
+  if (!cloud) return;
+  career.reset();
+  L.sk.setLook(career.look());
+  if (me) me.setLook(career.look());
 }
 
 // ------------------------------------------------------------------ party
@@ -1147,10 +1293,13 @@ function finishRun() {
   const p = r.park;
   career.data.stats.runs++;
   const prevBest = career.data.best[p.id] || 0;
-  if (r.score > prevBest) career.data.best[p.id] = r.score;
+  const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
+  career.best(p.id, r.score, best && best.name);
+  career.data.lastPark = p.id;
   career.save();
   challengeEvent({ type: 'run', score: r.score, park: p.id });
-  const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
+  r.posted = r.score > prevBest ? board.submit(p.id, r.score, best && best.name) : Promise.resolve(false);
+  r.posted.catch(e => console.warn('leaderboard', e));
   summaryPark = p;
   // let the hockey stop play out, then cut to the finish screen
   clearTimeout(finishT);
@@ -1175,7 +1324,7 @@ function showFinish(r, best, prevBest) {
     <div class="caps">${esc(p.name)} · ${esc(p.sub)}</div>
     <h2 class="mk">Run complete</h2>
     <div class="top">
-      <div class="tot"><div class="caps">Total score</div><div class="mk big" id="finTotal">0</div>
+      <div class="tot"><div class="caps">Total score</div><div class="mk big ${r.score > 99999 ? 'long' : ''}" id="finTotal">0</div>
         <div class="pb caps ${pb ? 'new' : ''}">${pb ? '<svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg>New personal best' : `Personal best ${fmtInt(Math.max(prevBest, r.score))}`}</div></div>
       <div class="rows">
         ${row('Tricks &amp; airtime', s.air, r.bestCombo > 1 ? `best combo x${r.bestCombo}` : '')}${row('Grabs', s.grab)}${row('Rails &amp; slides', s.rail)}${row('Gates', s.gate, r.gates ? n(r.gates, 'gate') + ' made' : '')}
@@ -1187,6 +1336,7 @@ function showFinish(r, best, prevBest) {
     <div class="btns">
       <button id="smLift"><svg viewBox="0 0 24 24"><path d="M4 20 L20 4 M12 12 V18 M8 18 H16"/></svg>Ride the lift <span class="k">E</span></button>
       ${account.signedIn ? '' : '<button id="smSign"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21 C5 15 19 15 20 21"/></svg>Sign in to save</button>'}
+      <button id="smBoard"><svg viewBox="0 0 24 24"><path d="M7 4 H17 V10 A5 5 0 0 1 7 10 Z M7 6 H3 C3 10 5 11 7 11 M17 6 H21 C21 10 19 11 17 11 M12 15 V19 M8 20 H16"/></svg>Leaderboard</button>
       <button id="smParks"><svg viewBox="0 0 24 24"><path d="M3 6 L9 4 L15 6 L21 4 V18 L15 20 L9 18 L3 20 Z M9 4 V18 M15 6 V20"/></svg>Change park</button>
       <button id="smLobby"><svg viewBox="0 0 24 24"><path d="M2 20 L9 7 L13 13 L15.5 10 L22 20 Z"/></svg>Lobby</button>
     </div>
@@ -1195,6 +1345,9 @@ function showFinish(r, best, prevBest) {
   $('smLift').onclick = () => { sound.click(); rideLiftFromEnd(p, false); };
   $('smSkip').onclick = () => { sound.click(); rideLiftFromEnd(p, true); };
   $('smParks').onclick = () => { sound.click(); showParks(); };
+  $('smBoard').onclick = () => { sound.click(); openBoard(p); };
+  // a run that made it onto the board says where
+  r.posted.then(async ok => { if (!ok) return; const k = await board.rank(p.id, r.score), pb = el.querySelector('.pb'); if (finish && pb && k <= 10) pb.lastChild.textContent = `New personal best · number ${k} on the leaderboard`; }).catch(() => {});
   $('smLobby').onclick = () => { sound.click(); showMenu('home'); };
   if ($('smSign')) $('smSign').onclick = () => { sound.click(); openSignIn(() => { if ($('smSign')) $('smSign').remove(); }); };
   // the total counts up
@@ -1214,23 +1367,33 @@ function endFinish() {
   if (!finish) return;
   finish = false; rider.frozen = paused;
   document.body.classList.remove('finish');
-  L.camera.clearViewOffset();
   if (state === 'ride') sound.music(false);
 }
-function drawFinish(dt) {
+/** the rider in the lodge. side = in the left half, beside a page of numbers or a form; home = beside the lobby menu */
+function drawLodge(dt, view) {
   L.t += dt;
-  lightSky(L.sun, LODGE_LIGHT);
+  lightSky(L.sun, LODGE_LIGHT); // the mountain shares this sky and sets it again when you go out
   renderer.toneMappingExposure = 0.9;
-  L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.2 });
+  const locker = view === 'locker', cam = L.camera, aspect = innerWidth / innerHeight, wide = innerWidth > 820 && aspect > 1;
+  L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * (locker ? 0.25 : 0.2) });
   L.sk.update(dt);
-  L.sk.root.rotation.y = 0.12 + Math.sin(L.t * 0.2) * 0.05;
-  const wide = innerWidth > 820 && innerWidth > innerHeight;
-  L.camera.position.set(Math.sin(L.t * 0.07) * 0.12, 1.25, wide ? 3.6 : 5.2);
-  L.camera.lookAt(0, wide ? 1.12 : 0.7, 0);
-  // the numbers take the right half, so the rider stands in the left
-  if (wide) L.camera.setViewOffset(innerWidth, innerHeight, innerWidth * 0.25, 0, innerWidth, innerHeight); else L.camera.clearViewOffset();
-  L.snow.update(dt, L.camera.position);
-  renderer.render(L.scene, L.camera);
+  L.sk.root.rotation.y = locker ? Math.sin(L.t * 0.2) * 0.08 : 0.12 + Math.sin(L.t * 0.2) * 0.05;
+  if (!L.lockCam) {
+    const sway = Math.sin(L.t * 0.07);
+    let shift = 0;
+    if (locker) { cam.position.set(sway * 0.25, 1.0, 6.6); cam.lookAt(0, 1.12, 0); }
+    else if (view === 'home') {
+      cam.position.set(sway * 0.12, 1.2, wide ? 4.05 : 6.6); cam.lookAt(0, wide ? 1.03 : 0.75, 0);
+      // on a narrower screen the menu needs more of the width, so the rider moves over to the right
+      if (wide) shift = -clamp((1.78 - aspect) * 0.2, 0, 0.07);
+    } else {
+      cam.position.set(sway * 0.12, 1.25, wide ? 3.6 : 5.2); cam.lookAt(0, wide ? 1.12 : 0.7, 0);
+      if (wide) shift = 0.25;
+    }
+    if (shift) cam.setViewOffset(innerWidth, innerHeight, innerWidth * shift, 0, innerWidth, innerHeight); else if (cam.view && cam.view.enabled) cam.clearViewOffset();
+  }
+  L.snow.update(dt, cam.position);
+  renderer.render(L.scene, cam);
 }
 let summaryPark = null;
 function liftOf(p) { return lifts.find(l => l.park === p); }
@@ -1435,9 +1598,11 @@ $('pTown').onclick = () => { togglePause(); rider.frozen = false; bankCombo(); e
 $('townCard').onclick = () => { sound.click(); enterTown(); };
 $('townBack').onclick = () => { sound.click(); enterTown(townReturn); };
 addEventListener('keydown', e => {
-  if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused && $('modal').hidden) togglePause();
-  else if (e.code === 'Escape' && !$('modal').hidden) closeModal();
-  else if (e.code === 'Enter' && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
+  // hit() uses the key up here, so the next frame doesn't act on the same press again
+  if (e.code === 'Escape' && signing) { input.hit('Escape'); $('siX').click(); }
+  else if (e.code === 'Escape' && !$('modal').hidden) { input.hit('Escape'); closeModal(); }
+  else if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused) { input.hit('Escape'); togglePause(); }
+  else if (e.code === 'Enter' && !signing && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
 });
 
 // ------------------------------------------------------------------ town: walk about, the bar, pool, the shop
@@ -1868,8 +2033,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
-let homeBg = false;
+window.__fonn = { board, sound, openSignIn, openBoard, get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
 const _chessC = new THREE.Vector3(385, 0, 2078);
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1878,21 +2042,7 @@ function loop(now) {
   fpsT += dt; if (fpsT > 1) { fpsN = Math.round(fpsN * 0 + 1 / dt); fpsT = 0; }
   if (state === 'loading') return;
   dynRes(dt);
-  const hb = state === 'menu' && tab === 'home';
-  if (hb !== homeBg) { homeBg = hb; document.body.classList.toggle('homebg', hb); }
-  if (state === 'menu') {
-    if (homeBg) return; // the key art is a picture: no need to draw the lodge behind it
-    L.t += dt;
-    lightSky(L.sun, LODGE_LIGHT); // the mountain shares this sky and sets it again when you go out
-    L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });
-    L.sk.update(dt);
-    L.sk.root.rotation.y = Math.sin(L.t * 0.2) * 0.08;
-    if (!L.lockCam) L.camera.position.set(Math.sin(L.t * 0.07) * 0.25, 1.0, 6.6);
-    if (!L.lockCam) L.camera.lookAt(0, 1.12, 0);
-    L.snow.update(dt, L.camera.position);
-    renderer.render(L.scene, L.camera);
-    return;
-  }
+  if (state === 'menu') { drawLodge(dt, signing ? 'side' : tab === 'home' ? 'home' : 'locker'); return; }
   for (const l of lifts) l.update(dt);
   if (life && !(state === 'town' && place === 'bar')) life.update(dt, state === 'town' ? walker.pos : rider && rider.pos, W.camera.position);
   if (chess && (state === 'town' ? place === 'street' : state === 'ride') && Math.hypot(W.camera.position.x - _chessC.x, W.camera.position.z - _chessC.z) < 220) chess.update(dt, W.camera.position);
@@ -1939,7 +2089,7 @@ function loop(now) {
     const t2 = performance.now();
     if (window.__cam) { const [a, d, h, ly = 0.9] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + ly, q.z); } // screenshot tests
     if (window.__camAbs) { const c = window.__camAbs; W.camera.position.set(c[0], c[1], c[2]); W.camera.lookAt(c[3], c[4], c[5]); }
-    if (finish) drawFinish(dt); else renderer.render(W.scene, W.camera);
+    if (finish) drawLodge(dt, 'side'); else renderer.render(W.scene, W.camera);
     const t3 = performance.now();
     PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;
   }
