@@ -5,10 +5,10 @@
 // person across the table think, look up at you and play their move with their hand.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Chess, bestMove } from './chess.js?v=16';
-import { height } from './terrain.js?v=16';
-import { Batch, photoTexture } from './world.js?v=16';
-import { STREET } from './town.js?v=16';
+import { Chess, bestMove } from './chess.js?v=17';
+import { height } from './terrain.js?v=17';
+import { Batch, photoTexture } from './world.js?v=17';
+import { STREET } from './town.js?v=17';
 
 export const SQ = 0.05;                 // a square is 5 cm: a tournament-size board
 const TOP = 0.72;                       // table top height
@@ -104,7 +104,7 @@ function boardTexture() {
     }
     t.needsUpdate = true;
   };
-  img.src = 'tex/wood.jpg?v=16';
+  img.src = 'tex/wood.jpg?v=17';
   return t;
 }
 
@@ -166,7 +166,7 @@ export function buildChessTables(scene) {
     for (let i = 0; i < uv.count; i++) if (nrm.getY(i) > 0.5) uv.setXY(i, (pos.getZ(i) - T.z + half) / (2 * half), (pos.getX(i) - T.x + half) / (2 * half));
     boards.push(bg);
   });
-  const wood = photoTexture('tex/wood.jpg?v=16', { size: 512 });
+  const wood = photoTexture('tex/wood.jpg?v=17', { size: 512 });
   const mats = {
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.7, color: 0x2a2c31 }),
     wood: new THREE.MeshStandardMaterial({ vertexColors: true, map: wood, roughness: 0.5 }),
@@ -210,7 +210,7 @@ const KINDS = ['p', 'n', 'b', 'r', 'q', 'k'];
 class PieceSets {
   constructor(scene) {
     const geos = pieceGeos();
-    const wood = photoTexture('tex/wood.jpg?v=16', { size: 512 });
+    const wood = photoTexture('tex/wood.jpg?v=17', { size: 512 });
     this.mat = new THREE.MeshPhysicalMaterial({ map: grainTexture(), roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15, color: 0xffffff });
     this.max = 32 * TABLES.length;
     this.meshes = {};
@@ -657,7 +657,7 @@ export class ChessTown {
     const t = this.time;
     // tilted down at the board, a slow breathing sway and a jolt when a piece is put down
     const T = this.T;
-    const dir = new THREE.Vector3(T.x + 0.26, T.y + BOARD_Y + 0.14, T.z - 0.03).sub(cam).normalize().lerp(fwd.clone().addScaledVector(up, -0.5).normalize(), 0.15).normalize();
+    const dir = new THREE.Vector3(T.x + 0.15, T.y + BOARD_Y + 0.09, T.z - 0.03).sub(cam).normalize().lerp(fwd.clone().addScaledVector(up, -0.5).normalize(), 0.15).normalize();
     dir.x += Math.sin(t * 1.3) * 0.006 + (Math.random() - 0.5) * this.jolt * 0.012;
     dir.y += Math.sin(t * 1.7) * 0.005 + (Math.random() - 0.5) * this.jolt * 0.012;
     this.camera.position.copy(cam);
