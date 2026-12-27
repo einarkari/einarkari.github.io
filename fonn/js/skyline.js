@@ -34,7 +34,7 @@ export function makePhotoSky() {
 }
 
 const tex = [];
-export const skylineReady = Promise.all([0, 1, 2].map(i => new THREE.TextureLoader().loadAsync(`tex/peaks${i}.webp?v=17`).then(t => {
+export const skylineReady = Promise.all([0, 1, 2].map(i => new THREE.TextureLoader().loadAsync(`tex/peaks${i}.webp?v=18`).then(t => {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; tex[i] = t;
 }).catch(e => console.warn('skyline', i, e))));
 

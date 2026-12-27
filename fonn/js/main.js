@@ -1,26 +1,27 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=17';
-import { Atmos } from './atmos.js?v=17';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=17';
-import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=17';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=17';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=17';
-import { Gates } from './gates.js?v=17';
-import { Life } from './life.js?v=17';
-import { PoolGame } from './pool.js?v=17';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=17';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=17';
-import { Rider } from './rider.js?v=17';
-import { Tracks, Spray, Snowfall } from './fx.js?v=17';
-import { Input } from './input.js?v=17';
-import { Sound } from './audio.js?v=17';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=17';
-import { Account } from './account.js?v=17';
-import { Board } from './board.js?v=17';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=17';
-import { Thumbs } from './thumbs.js?v=17';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=17';
+import { PARKS, SUMMIT } from './parks.js?v=18';
+import { Atmos } from './atmos.js?v=18';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=18';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=18';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=18';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=18';
+import { Gates } from './gates.js?v=18';
+import { Life } from './life.js?v=18';
+import { PoolGame } from './pool.js?v=18';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=18';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=18';
+import { Rider } from './rider.js?v=18';
+import { Tracks, Spray, Snowfall } from './fx.js?v=18';
+import { Input } from './input.js?v=18';
+import { Sound } from './audio.js?v=18';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=18';
+import { Account } from './account.js?v=18';
+import { Board } from './board.js?v=18';
+import { Ghost, Recorder, ghosts } from './ghost.js?v=18';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=18';
+import { Thumbs } from './thumbs.js?v=18';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=18';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -303,7 +304,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=17').then(tpls => {
+  loadPeople('?v=18').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
@@ -404,7 +405,7 @@ function refreshTop() {
 career.onChange(d => { if (state === 'menu') refreshTop(); account.saveCloud(d); });
 account.onChange(() => {
   // signed out, here or in another tab: the next person on this device starts clean instead of with this rider's scores
-  if (!account.user && account.fb && career.data.uid) { career.reset(); wearLook(); }
+  if (!account.user && account.fb && career.data.uid) { career.reset(); ghosts.clear(); wearLook(); }
   refreshTop(); if (state !== 'menu') return; if (tab === 'profile') renderProfile(); if (tab === 'home') renderHome(); if (tab === 'board') renderBoard();
 });
 addEventListener('online', () => { if (account.user) syncAccount(); });
@@ -670,11 +671,13 @@ function openSettings() {
     <div class="range"><span>Graphics</span><select id="stQ">${['low', 'medium', 'high', 'ultra'].map(q => `<option value="${q}" ${q === quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}${q === 'low' ? ' (best for iPad)' : ''}</option>`).join('')}</select></div>
     <div class="range"><span>Volume</span><input type="range" id="stV" min="0" max="1" step="0.05" value="${S.volume}" style="padding:0"></div>
     <div class="range"><span>Music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
+    <div class="range"><span>Ghost</span><select id="stGh"><option value="1" ${S.ghost === false ? '' : 'selected'}>On</option><option value="0" ${S.ghost === false ? 'selected' : ''}>Off</option></select></div>
     <div class="range"><span>Camera</span><select id="stC"><option value="0.8" ${S.cam == 0.8 ? 'selected' : ''}>Close</option><option value="1" ${S.cam == 1 ? 'selected' : ''}>Normal</option><option value="1.3" ${S.cam == 1.3 ? 'selected' : ''}>Far</option></select></div>
     <p id="stNote" style="color:var(--dim);font-size:14px"></p>
     <button class="btn" id="stClose">Done</button>`);
   $('stV').oninput = e => { S.volume = +e.target.value; sound.setVolume(S.volume); career.save(); };
   $('stM').onchange = e => setMusicOn(e.target.value === '1');
+  $('stGh').onchange = e => { S.ghost = e.target.value === '1'; if (!S.ghost && ghost) ghost.stop(); career.save(); };
   $('stC').onchange = e => { S.cam = +e.target.value; career.save(); };
   $('stQ').onchange = e => { S.quality = e.target.value; career.save(); $('stNote').innerHTML = 'New graphics settings apply after a reload. <button class="btn" onclick="location.reload()">Reload now</button>'; };
   $('stClose').onclick = closeModal;
@@ -741,7 +744,7 @@ async function fetchSave() {
   if (account.synced) return;
   const d = await account.loadSave();
   if (!account.synced) return;
-  if (career.data.uid && career.data.uid !== account.user.uid) career.reset(); // somebody else's game
+  if (career.data.uid && career.data.uid !== account.user.uid) { career.reset(); ghosts.clear(); } // somebody else's game
   const here = career.data;
   if (!d) return; // a new account carries on with the game played so far
   // runs this account made here that never reached the cloud: the game on this device is the newer one
@@ -906,10 +909,14 @@ function sendState(dt) {
     party.sendState([r2(p.x), r2(p.y), r2(p.z), r3(_qs.x), r3(_qs.y), r3(_qs.z), r3(_qs.w), r2(Math.sin(h) * sp), 0, r2(Math.cos(h) * sp), MODES.indexOf(walker.sitting ? 'sit' : 'walk'), 0, 0, 0, session.score]);
     return;
   }
+  party.sendState(rideState(session.score));
+}
+/** the rider right now, as other screens (and the ghost) need it to draw them */
+function rideState(score) {
   const p = rider.pos, q = rider.q, v = rider.vel;
   const r2 = x => Math.round(x * 100) / 100, r3 = x => Math.round(x * 1000) / 1000;
   const pose = me.p;
-  party.sendState([r2(p.x), r2(p.y), r2(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w), r2(v.x), r2(v.y), r2(v.z), MODES.indexOf(rider.state), Math.round(pose.crouch * 100), GRAB_CODES.indexOf(rider.air && rider.air.grab), Math.round(rider.edge * 100), session.score]);
+  return [r2(p.x), r2(p.y), r2(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w), r2(v.x), r2(v.y), r2(v.z), MODES.indexOf(rider.state), Math.round(pose.crouch * 100), GRAB_CODES.indexOf(rider.air && rider.air.grab), Math.round(rider.edge * 100), score];
 }
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 function updateRemotes(dt) {
@@ -923,26 +930,58 @@ function updateRemotes(dt) {
     for (let i = 0; i < S2.length - 1; i++) if (S2[i].t <= t && S2[i + 1].t >= t) { a = S2[i]; b = S2[i + 1]; break; }
     if (t > S2[S2.length - 1].t) { a = b = S2[S2.length - 1]; }
     const k = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0;
-    const A = a.a, B = b.a;
-    const ex = a === b ? Math.min(0.25, (t - a.t) / 1000) : 0; // a little extrapolation when late
-    r.sk.root.position.set(lerp(A[0], B[0], k) + A[7] * ex, lerp(A[1], B[1], k) + A[8] * ex, lerp(A[2], B[2], k) + A[9] * ex);
-    _qa.set(A[3], A[4], A[5], A[6]).normalize(); _qb.set(B[3], B[4], B[5], B[6]).normalize();
-    r.sk.root.quaternion.slerpQuaternions(_qa, _qb, k);
-    const mode = MODES[B[10]] || 'ground', grab = GRAB_CODES[B[12]] || null;
-    if (mode === 'walk' || mode === 'sit') {
-      // on foot in town: step in time with how fast they move
-      const sp = Math.hypot(B[7], B[9]);
-      r.gait = (r.gait || 0) + sp * dt / (0.75 + 0.12 * sp) * Math.PI;
-      r.sk.pose(mode === 'sit' ? { mode: 'sit', stride: 0, armL: null, armR: null, legTuck: 0, flail: 0 } : { mode: 'walk', gait: r.gait, stride: Math.min(1.25, sp / 1.7), armL: null, armR: null, legTuck: 0, flail: 0, skiPitch: 0, skiYaw: 0, skiRoll: 0, lean: 0, side: 0, twist: 0, head: 0 });
-      r.sk.update(dt);
-      continue;
-    }
-    if (mode === 'crash') r.sk.root.position.sub(_cv2.set(0, 0.85, 0).applyQuaternion(r.sk.root.quaternion));
-    const P = { mode: mode === 'lift' ? 'lift' : 'ski', crouch: (B[11] || 30) / 100, side: (B[13] || 0) / 100 * 0.45, twist: -(B[13] || 0) / 100 * 0.3, legTuck: mode === 'air' ? (grab ? 1 : 0.35) : 0, flail: mode === 'crash' ? (Math.hypot(B[7], B[8], B[9]) < 2.5 ? 0.12 : 1) : mode === 'grind' ? 0.32 : 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0 };
-    if (grab) { const g = { mute: { armR: [0.12, 0.54, 0.34] }, safety: { armR: [-0.21, 0.55, 0.04] }, japan: { armR: [0.13, 0.6, 0.22], skiPitch: 0.55 }, tail: { armL: [0.17, 0.74, -0.38], skiPitch: -0.5 } }[grab]; if (g.armR) P.armR = new THREE.Vector3(...g.armR); if (g.armL) P.armL = new THREE.Vector3(...g.armL); P.skiPitch = g.skiPitch || 0; }
-    r.sk.pose(P);
-    r.sk.update(dt);
+    showState(r, a.a, b.a, k, dt, a === b ? Math.min(0.25, (t - a.t) / 1000) : 0); // a little extrapolation when late
   }
+}
+/** draw a rider somewhere between two states */
+function showState(r, A, B, k, dt, ex = 0) {
+  r.sk.root.position.set(lerp(A[0], B[0], k) + A[7] * ex, lerp(A[1], B[1], k) + A[8] * ex, lerp(A[2], B[2], k) + A[9] * ex);
+  _qa.set(A[3], A[4], A[5], A[6]).normalize(); _qb.set(B[3], B[4], B[5], B[6]).normalize();
+  r.sk.root.quaternion.slerpQuaternions(_qa, _qb, k);
+  const mode = MODES[B[10]] || 'ground', grab = GRAB_CODES[B[12]] || null;
+  if (mode === 'walk' || mode === 'sit') {
+    // on foot in town: step in time with how fast they move
+    const sp = Math.hypot(B[7], B[9]);
+    r.gait = (r.gait || 0) + sp * dt / (0.75 + 0.12 * sp) * Math.PI;
+    r.sk.pose(mode === 'sit' ? { mode: 'sit', stride: 0, armL: null, armR: null, legTuck: 0, flail: 0 } : { mode: 'walk', gait: r.gait, stride: Math.min(1.25, sp / 1.7), armL: null, armR: null, legTuck: 0, flail: 0, skiPitch: 0, skiYaw: 0, skiRoll: 0, lean: 0, side: 0, twist: 0, head: 0 });
+    r.sk.update(dt);
+    return;
+  }
+  if (mode === 'crash') r.sk.root.position.sub(_cv2.set(0, 0.85, 0).applyQuaternion(r.sk.root.quaternion));
+  const P = { mode: mode === 'lift' ? 'lift' : 'ski', crouch: (B[11] || 30) / 100, side: (B[13] || 0) / 100 * 0.45, twist: -(B[13] || 0) / 100 * 0.3, legTuck: mode === 'air' ? (grab ? 1 : 0.35) : 0, flail: mode === 'crash' ? (Math.hypot(B[7], B[8], B[9]) < 2.5 ? 0.12 : 1) : mode === 'grind' ? 0.32 : 0, armL: null, armR: null, skiPitch: 0, skiYaw: 0 };
+  if (grab) { const g = { mute: { armR: [0.12, 0.54, 0.34] }, safety: { armR: [-0.21, 0.55, 0.04] }, japan: { armR: [0.13, 0.6, 0.22], skiPitch: 0.55 }, tail: { armL: [0.17, 0.74, -0.38], skiPitch: -0.5 } }[grab]; if (g.armR) P.armR = new THREE.Vector3(...g.armR); if (g.armL) P.armL = new THREE.Vector3(...g.armL); P.skiPitch = g.skiPitch || 0; }
+  r.sk.pose(P);
+  r.sk.update(dt);
+}
+
+// ---------------- the ghost: your best run on this slope, beside you
+let ghost = null, ghostSaid = null;
+function startGhost(p) {
+  run.rec = new Recorder(); run.s0 = rider.pos.z;
+  if (S.ghost === false) return;
+  if (!ghost) { ghost = new Ghost(new Skier(career.look(), { shadows: false })); W.scene.add(ghost.sk.root); }
+  ghost.start(p.id);
+  const look = career.look(), key = JSON.stringify(look); // same skis and build as you
+  if (ghost.run && key !== ghost.key) { ghost.sk.setLook(look); ghost.key = key; }
+}
+function updateGhost(dt) {
+  const rec = state === 'ride' && run && run.rec;
+  if (rec) rec.tick(run.t, rider.speed > 2.5 || rider.pos.z - run.s0 > 2, () => rideState(run.score));
+  const at = rec && ghost && ghost.run && ghost.at(rec.go < 0 ? 0 : run.t - rec.go); // it waits at the top until you set off
+  if (ghost) ghost.sk.root.visible = !!at;
+  if (at) {
+    showState(ghost, at.a, at.b, at.k, dt);
+    const g = ghost.sk.root.position;
+    ghost.dress(Math.min(g.distanceTo(rider.pos), g.distanceTo(W.camera.position) / 2));
+  }
+  let say = '';
+  if (rec && ghost && ghost.run) {
+    const d = run.score - ghost.scoreAt(rider.pos.z);
+    say = d > 0 ? `You lead by ${fmtInt(d)}` : d < 0 ? `Ghost leads by ${fmtInt(-d)}` : 'Level with your ghost';
+  }
+  if (say === ghostSaid) return;
+  ghostSaid = say;
+  $('ghost').hidden = !say; $('ghost').textContent = say;
 }
 function renderRoster() {
   const el = $('roster');
@@ -1294,6 +1333,7 @@ function trackRun(dt) {
   if (!run && inCore && pa.s > 4 && pa.s < 60 && (rider.state === 'ground' || rider.state === 'air')) {
     run = { park: pa.p, score: 0, tricks: [], t: 0, top: 0, air: 0, jumps: 0, gates: 0, bestCombo: 1, parts: { air: 0, grab: 0, rail: 0, gate: 0 } };
     endFinish();
+    startGhost(pa.p);
   }
   if (!run) return;
   run.t += dt; run.top = Math.max(run.top, rider.speed);
@@ -1307,6 +1347,7 @@ function finishRun() {
   rider.autoStop = true; // hockey stop and stand at the bottom
   const r = run; run = null;
   const p = r.park;
+  if (r.rec.go >= 0) { r.rec.add(r.t, rideState(r.score)); ghosts.offer(p.id, r.score, r.rec, r.t); }
   career.data.stats.runs++;
   const prevBest = career.data.best[p.id] || 0;
   const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
@@ -2053,7 +2094,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { board, sound, openSignIn, openBoard, get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
+window.__fonn = { ghosts, get ghost() { return ghost; }, get run() { return run; }, board, sound, openSignIn, openBoard, get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
 const _chessC = new THREE.Vector3(385, 0, 2078);
 function loop(now) {
   requestAnimationFrame(loop);
@@ -2085,6 +2126,7 @@ function loop(now) {
   if (town && atmos) town.update(atmos.night);
   if (state === 'parks') {
     aerialCamera(dt);
+    updateGhost(dt);
     renderer.render(W.scene, W.camera);
     return;
   }
@@ -2092,6 +2134,7 @@ function loop(now) {
     if (!paused) townTick(dt);
     else if (input.hit('Escape')) togglePause();
     updateRemotes(dt);
+    updateGhost(dt);
     if (place === 'street') wsnow.update(dt, W.camera.position);
     else barLights();
     if (window.__camFace !== undefined) { const h = me.parts.head.getWorldPosition(new THREE.Vector3()), a = me.root.rotation.y + window.__camFace; W.camera.position.set(h.x + Math.sin(a) * 0.42, h.y + 0.02, h.z + Math.cos(a) * 0.42); W.camera.lookAt(h); } // screenshot tests
@@ -2105,6 +2148,7 @@ function loop(now) {
     else if (input.hit('Escape')) togglePause();
     const t1 = performance.now();
     updateRemotes(dt);
+    updateGhost(dt);
     wsnow.update(dt, W.camera.position);
     const t2 = performance.now();
     if (window.__cam) { const [a, d, h, ly = 0.9] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + ly, q.z); } // screenshot tests

@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=17';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=17';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=18';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=18';
 
 const G = 9.81;
 /** seconds of holding jump to load the biggest pop; the meter stops there */
