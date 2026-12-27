@@ -1,27 +1,27 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=18';
-import { Atmos } from './atmos.js?v=18';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=18';
-import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=18';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=18';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=18';
-import { Gates } from './gates.js?v=18';
-import { Life } from './life.js?v=18';
-import { PoolGame } from './pool.js?v=18';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=18';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=18';
-import { Rider } from './rider.js?v=18';
-import { Tracks, Spray, Snowfall } from './fx.js?v=18';
-import { Input } from './input.js?v=18';
-import { Sound } from './audio.js?v=18';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=18';
-import { Account } from './account.js?v=18';
-import { Board } from './board.js?v=18';
-import { Ghost, Recorder, ghosts } from './ghost.js?v=18';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=18';
-import { Thumbs } from './thumbs.js?v=18';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=18';
+import { PARKS, SUMMIT } from './parks.js?v=19';
+import { Atmos } from './atmos.js?v=19';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=19';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=19';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=19';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=19';
+import { Gates } from './gates.js?v=19';
+import { Life } from './life.js?v=19';
+import { PoolGame } from './pool.js?v=19';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=19';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=19';
+import { Rider } from './rider.js?v=19';
+import { Tracks, Spray, Snowfall } from './fx.js?v=19';
+import { Input } from './input.js?v=19';
+import { Sound } from './audio.js?v=19';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges, TIME_GOALS } from './career.js?v=19';
+import { Account } from './account.js?v=19';
+import { Board } from './board.js?v=19';
+import { Ghost, Recorder, ghosts } from './ghost.js?v=19';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=19';
+import { Thumbs } from './thumbs.js?v=19';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=19';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -304,7 +304,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=18').then(tpls => {
+  loadPeople('?v=19').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
@@ -417,7 +417,25 @@ function renderHome() {
     const p = Math.min(1, (career.data.ch[c.id] || 0) / c.goal);
     return `<div class="row ${done ? 'done' : ''}"><span>${esc(c.text)}</span><span class="coin">${c.reward}</span><span class="p"><i style="width:${p * 100}%"></i></span></div>`;
   }).join('');
+  const played = career.playedToday() / 60, got = ITEM[career.data.playedGear], next = career.nextGear();
+  $('timeNow').textContent = `${Math.floor(played)} min`;
+  $('timeGoals').innerHTML = TIME_GOALS.map((g, i) => {
+    const from = i ? TIME_GOALS[i - 1].min : 0, p = Math.max(0, Math.min(1, (played - from) / (g.min - from)));
+    return `<div class="${p === 1 ? 'done' : ''}"><span class="p"><i style="width:${p * 100}%"></i></span><b>${g.min} min</b>${g.gear && (next || got) ? '<span>Gear</span>' : `<span class="coin">${g.reward}</span>`}</div>`;
+  }).join('');
+  $('timeGear').textContent = got ? `Earned: ${got.name}, in your locker${next ? `. Tomorrow: ${next.name}` : ''}` : next ? `60 min gear: ${next.name}` : '';
   renderTop3();
+}
+
+// ---------------- play time: counts on the mountain and in town, not in menus, on pause or when nobody has touched anything for 2 minutes
+const IDLE = 120000;
+let touched = performance.now();
+for (const ev of ['keydown', 'pointerdown', 'pointermove', 'touchmove', 'wheel']) addEventListener(ev, () => { touched = performance.now(); }, { capture: true, passive: true });
+function countPlay(sec) {
+  if (paused || (state !== 'ride' && state !== 'town')) return;
+  if (input.padActive()) touched = performance.now();
+  if (performance.now() - touched > IDLE) return;
+  for (const g of career.play(sec)) { toast(`${g.min} minutes played today · ${g.item ? `you earned the ${g.item.name}, see your locker` : `+${g.flakes} flakes`}`, 5000); sound.coins(); }
 }
 
 // ---------------- leaderboard: the top 10 on each slope, and the top 3 on the lobby's own card
@@ -527,13 +545,14 @@ function renderLocker() {
   for (const b of $('slots').children) b.onclick = () => { lockerSlot = b.dataset.s; renderLocker(); };
   const items = ITEMS.filter(i => i.slot === lockerSlot);
   const owned = items.filter(i => career.owns(i.id)), locked = items.filter(i => !career.owns(i.id));
-  $('owned').innerHTML = [...owned, ...locked].map(i => `<button data-id="${i.id}" class="${career.data.equip[i.slot] === i.id ? 'on' : ''} ${career.owns(i.id) ? '' : 'lock'}" title="${esc(i.name)}"><img alt=""><span>${esc(i.name)}${career.owns(i.id) ? '' : ' · ' + fmtInt(i.price)}</span></button>`).join('');
+  $('owned').innerHTML = [...owned, ...locked].map(i => `<button data-id="${i.id}" class="${career.data.equip[i.slot] === i.id ? 'on' : ''} ${career.owns(i.id) ? '' : 'lock'}" title="${esc(i.name)}"><img alt=""><span>${esc(i.name)}${career.owns(i.id) ? '' : ' · ' + (i.earn ? '60 min' : fmtInt(i.price))}</span></button>`).join('');
   for (const b of $('owned').children) {
     const it = ITEM[b.dataset.id];
     const look = career.look({ ...career.data.equip, [it.slot]: it.id });
     thumbs.get('w-' + it.id + '-' + (career.data.who ? 'w' : 'm') + career.data.skin + '-' + JSON.stringify(career.data.equip), look, it.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
     b.onclick = () => {
       sound.click();
+      if (!career.owns(it.id) && it.earn) { toast('Can’t be bought. Play 60 minutes in a day to earn the next Aurora piece', 4500); return; }
       if (!career.owns(it.id)) { openBuy({ kind: 'item', item: it }); return; }
       career.equip(it.id);
       L.sk.setLook(career.look());
@@ -1633,7 +1652,7 @@ setInterval(() => {
   if (!rider) return;
   const d = rider.distance - lastDist; lastDist = rider.distance;
   career.data.stats.distance += d;
-  if (state === 'ride') career.save();
+  if (state === 'ride' || state === 'town') career.save();
   if (party.active) { party.updateMe(meInfo()); renderRoster(); }
 }, 5000);
 
@@ -2098,8 +2117,9 @@ window.__fonn = { ghosts, get ghost() { return ghost; }, get run() { return run;
 const _chessC = new THREE.Vector3(385, 0, 2078);
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const real = (now - last) / 1000, dt = Math.min(0.1, real);
   last = now;
+  countPlay(Math.max(0, Math.min(1, real))); // a hidden tab stops the loop, so a long gap is not play
   fpsT += dt; if (fpsT > 1) { fpsN = Math.round(fpsN * 0 + 1 / dt); fpsT = 0; }
   if (state === 'loading') return;
   dynRes(dt);

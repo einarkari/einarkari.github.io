@@ -1,7 +1,7 @@
 // The ghost: your own best run on each slope, recorded ten times a second and ridden again beside you.
 // Runs are kept on this device, one per slope.
 import * as THREE from 'three';
-import { clamp } from './util.js?v=18';
+import { clamp } from './util.js?v=19';
 
 const KEY = 'fonn.ghost.v1.', STEP = 0.1, LONGEST = 240; // s
 const Z = 2, SCORE = 14; // places in a sample (see rideState in main.js); the sample's time is added at the end
