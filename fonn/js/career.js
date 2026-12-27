@@ -1,6 +1,6 @@
 // Gear catalogue, the daily shop, daily challenges and the player's saved progress.
-import { DEFAULT_LOOK } from './skier.js?v=18';
-import { rng } from './util.js?v=18';
+import { DEFAULT_LOOK } from './skier.js?v=19';
+import { rng } from './util.js?v=19';
 
 export const SLOTS = [
   { id: 'skis', name: 'Skis & boards' }, { id: 'jacket', name: 'Jacket' }, { id: 'pants', name: 'Pants' },
@@ -82,7 +82,19 @@ export const ITEMS = [
   Po('black', 'Carbon Poles', '#1b1d21', 400),
   Po('orange', 'Signal Poles', '#ff5a36', 350),
   Po('blue', 'Fjord Poles', '#2f7dd1', 350),
+
+  // the Aurora set can't be bought: one piece for each day with an hour of play, in this order
+  ...[
+    Gl('aurora', 'Aurora Mitts', '#5ee0b0', 0),
+    Po('aurora', 'Aurora Poles', '#5ee0b0', 0),
+    Gg('aurora', 'Aurora Mirror', '#5ee0b0', 'green', 0),
+    H('aurora', 'Aurora Helmet', '#123c3a', 'helmet', 0),
+    Pn('aurora', 'Aurora Pants', '#102b33', 'baggy', 0),
+    J('aurora', 'Aurora Parka', '#0f3b3d', '#5ee0b0', 'band', 0),
+    S('auroranight', 'Aurora Night 106', '#0b1626', '#0b1626', '#5ee0b0', 'peaks', 'AURORA', { speed: 0.7, pop: 0.75, spin: 0.75, grip: 0.65 }, 0, 'Earned with time on the mountain, never sold.'),
+  ].map(i => ({ ...i, earn: true })),
 ];
+export const EARNED = ITEMS.filter(i => i.earn);
 export const ITEM = Object.fromEntries(ITEMS.map(i => [i.id, i]));
 
 // full looks: a set of matching pieces, cheaper together
@@ -115,7 +127,7 @@ export function todaysShop(d = new Date()) {
   const r = rng(daySeed(d));
   const looks = LOOKS.slice().sort(() => r() - 0.5).slice(0, 8);
   const singles = ITEMS.filter(i => i.price > 0 && i.slot !== 'skis').sort(() => r() - 0.5).slice(0, 6);
-  return { looks, singles, skis: ITEMS.filter(i => i.slot === 'skis') };
+  return { looks, singles, skis: ITEMS.filter(i => i.slot === 'skis' && !i.earn) };
 }
 
 export const CHALLENGE_POOL = [
@@ -137,6 +149,12 @@ export function todaysChallenges(d = new Date()) {
   return CHALLENGE_POOL.slice().sort(() => r() - 0.5).slice(0, 3);
 }
 
+// play time goals: minutes on the mountain or in town today, and the flakes for getting there.
+// `gear` gives the next piece of the Aurora set, and the flakes only once the rider has the whole set
+export const TIME_GOALS = [
+  { min: 5, reward: 100 }, { min: 15, reward: 200 }, { min: 30, reward: 350 }, { min: 60, reward: 600, gear: true },
+];
+
 export class Career {
   constructor() {
     this.data = this._load();
@@ -152,6 +170,7 @@ export class Career {
       who: 0, // 0 = the man, 1 = the woman
       stats: { points: 0, tricks: 0, bestTrick: null, bestTrickPts: 0, airTime: 0, railDist: 0, distance: 0, topSpeed: 0, runs: 0, bails: 0 },
       best: {}, bestTrick: {}, lastPark: '', day: '', ch: {}, chDone: {},
+      played: 0, playedGear: '', // seconds played today, and the piece of gear they earned
       settings: { quality: '', volume: 0.8, music: true, sens: 1, cam: 1 },
     };
   }
@@ -175,7 +194,7 @@ export class Career {
   }
   _checkDay() {
     const k = dayKey();
-    if (this.data.day !== k) { this.data.day = k; this.data.ch = {}; this.data.chDone = {}; this.save(); }
+    if (this.data.day !== k) { this.data.day = k; this.data.ch = {}; this.data.chDone = {}; this.data.played = 0; this.data.playedGear = ''; this.save(); }
   }
   onChange(fn) { this.listeners.push(fn); }
   save() {
@@ -218,6 +237,25 @@ export class Career {
     return L;
   }
   skiStats() { const it = ITEM[this.data.equip.skis]; return it ? it.stats : { speed: 0.5, pop: 0.5, spin: 0.5, grip: 0.5 }; }
+
+  /** seconds played today */
+  playedToday() { this._checkDay(); return this.data.played; }
+  /** the next piece of gear to earn, if any is left */
+  nextGear() { return EARNED.find(i => !this.owns(i.id)); }
+  /** add play time; returns the goals reached by it as { min, flakes, item }. The caller saves now and then, a reached goal is saved at once */
+  play(sec) {
+    this._checkDay();
+    const from = this.data.played, to = this.data.played = from + sec;
+    const done = [];
+    for (const g of TIME_GOALS) {
+      if (from >= g.min * 60 || to < g.min * 60) continue;
+      const item = g.gear && this.nextGear();
+      if (item) { this.data.owned.push(item.id); this.data.playedGear = item.id; } else this.data.coins += g.reward;
+      done.push({ min: g.min, flakes: item ? 0 : g.reward, item });
+    }
+    if (done.length) this.save();
+    return done;
+  }
 
   /** progress the daily challenges with a game event; returns challenges completed by it */
   event(e) {

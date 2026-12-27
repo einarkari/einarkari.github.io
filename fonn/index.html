@@ -149,6 +149,12 @@ button.box:hover { background: rgba(24,34,52,.86); }
 .chal .row .p { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.16); overflow: hidden; }
 .chal .row .p i { display: block; height: 100%; background: var(--hot); }
 .chal .row.done { opacity: .6; text-decoration: line-through; }
+.timebox .caps { display: flex; justify-content: space-between; } .timebox .caps b { color: #f4f3ee; letter-spacing: 0; text-transform: none; font-size: 14px; }
+.tg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.tg > div { display: grid; gap: 5px; align-content: start; } .tg b { font-size: 13px; white-space: nowrap; }
+.tg .p { height: 4px; border-radius: 2px; background: rgba(255,255,255,.16); overflow: hidden; } .tg .p i { display: block; height: 100%; background: var(--hot); }
+.tg .coin { font-size: 13px; gap: 4px; } .tg .coin::before { width: 14px; height: 14px; }
+.tg > div > span:not(.p) { font-size: 13px; font-weight: 700; } .tg .done { opacity: .6; } #timeGear { font-size: 13px; } #timeGear:empty { display: none; }
 .links { position: absolute; left: 22px; bottom: -10px; display: flex; gap: 22px; font-size: 15px; color: rgba(255,255,255,.85); }
 .links button, .links a { padding: 10px 0; }
 .links button:hover, .links a:hover { color: #fff; text-decoration: underline; }
@@ -444,7 +450,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   #menu.home::before { background: linear-gradient(180deg, rgba(14,21,34,.55), rgba(14,21,34,0) 14%, rgba(14,21,34,0) 32%, rgba(14,21,34,.86) 54%); }
   .page[data-page=home] { top: auto; max-height: 62vh; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
   .lm { width: 100%; }
-  .side { position: static; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .side { position: static; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); } .side .chalbox { grid-row: span 2; }
   .links { position: static; justify-content: center; }
   .lb { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   #bdTabs { display: flex; overflow-x: auto; scrollbar-width: none; } #bdTabs button { flex: none; } #bdTabs small { display: none; } #bdTabs i { height: 22px; width: 8px; }
@@ -455,7 +461,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   #menu.home .nav { flex-wrap: wrap; gap: 8px; } #menu.home .nav .brand { font-size: 32px; } #menu #settingsBtn, #menu #partyBtn { display: none; }
   .nav .tab { padding: 10px 6px; } .nav { gap: 4px; }
   #townBack { position: fixed; right: 20px; bottom: calc(18px + var(--sb)); z-index: 1; background: #2b3448; }
-  .player { order: 9; } .side { grid-template-columns: minmax(0, 1fr); } .links { gap: 16px; font-size: 14px; } .lm button { gap: 14px; padding-inline: 16px; }
+  .player { order: 9; } .side { grid-template-columns: minmax(0, 1fr); } .side .chalbox { grid-row: auto; } .links { gap: 16px; font-size: 14px; } .lm button { gap: 14px; padding-inline: 16px; }
   .rw { gap: 10px; padding: 0 10px; } .rw > b { min-width: 26px; } .rw small { width: 100%; }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 1/1) {
@@ -532,6 +538,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
     <div class="side">
       <button class="box" id="top3Card"><span class="caps" id="top3T"></span><div id="top3"></div></button>
       <div class="box chalbox"><div class="caps">Daily challenges</div><div class="chal" id="chal"></div></div>
+      <div class="box timebox"><div class="caps">Play time today<b id="timeNow"></b></div><div class="tg" id="timeGoals"></div><p id="timeGear"></p></div>
     </div>
     <div class="links">
       <button data-open="howto">How to play</button>
@@ -664,6 +671,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=18"></script>
+<script type="module" src="js/main.js?v=19"></script>
 </body>
 </html>

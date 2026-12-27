@@ -1,7 +1,7 @@
 // Product shots for the shop and locker: the rider rendered in a small studio, cached as images.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Skier, lookReady } from './skier.js?v=18';
+import { Skier, lookReady } from './skier.js?v=19';
 
 export class Thumbs {
   constructor(w = 300, h = 250) {

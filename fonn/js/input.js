@@ -78,6 +78,13 @@ export class Input {
     return { x, y, jump, grab };
   }
 
+  /** is a gamepad being used right now? (it sends no events) */
+  padActive() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of pads) if (gp && (gp.axes.some(a => Math.abs(a) > 0.3) || gp.buttons.some(b => b.pressed))) return true;
+    return false;
+  }
+
   /** true once for each key press */
   hit(code) { if (this.pressed.has(code)) { this.pressed.delete(code); return true; } return false; }
   clearHits() { this.pressed.clear(); }
