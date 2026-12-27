@@ -1,24 +1,26 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=14';
-import { Atmos } from './atmos.js?v=14';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=14';
-import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=14';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=14';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=14';
-import { Life } from './life.js?v=14';
-import { PoolGame } from './pool.js?v=14';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=14';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=14';
-import { Rider } from './rider.js?v=14';
-import { Tracks, Spray, Snowfall } from './fx.js?v=14';
-import { Input } from './input.js?v=14';
-import { Sound } from './audio.js?v=14';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=14';
-import { Account, cleanName } from './account.js?v=14';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=14';
-import { Thumbs } from './thumbs.js?v=14';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=14';
+import { PARKS, SUMMIT } from './parks.js?v=16';
+import { Atmos } from './atmos.js?v=16';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
+import { Gates } from './gates.js?v=16';
+import { Life } from './life.js?v=16';
+import { PoolGame } from './pool.js?v=16';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=16';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=16';
+import { Rider } from './rider.js?v=16';
+import { Tracks, Spray, Snowfall } from './fx.js?v=16';
+import { Input } from './input.js?v=16';
+import { Sound } from './audio.js?v=16';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=16';
+import { Account } from './account.js?v=16';
+import { Board } from './board.js?v=16';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=16';
+import { Thumbs } from './thumbs.js?v=16';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=16';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -38,6 +40,7 @@ let quality = params.get('q') || S.quality || (isTablet ? 'low' : 'high');
 if (!QUALITY[quality]) quality = 'high';
 SKIER_OPTS.lite = quality === 'low';
 const account = new Account();
+const board = new Board(account);
 const sound = new Sound();
 sound.setVolume(S.volume);
 sound.musicOn = S.music;
@@ -59,7 +62,7 @@ renderer.shadowMap.enabled = QUALITY[quality].shadow;
 renderer.shadowMap.type = QUALITY[quality].soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const W = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 14000) };
-const L = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 3000) };
+const L = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 20000) };
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight, false);
   for (const c of [W.camera, L.camera]) { c.aspect = innerWidth / innerHeight; c.updateProjectionMatrix(); }
@@ -104,15 +107,19 @@ function progress(p, label) {
 const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
 // ------------------------------------------------------------------ the lodge (menu backdrop)
+const LODGE_LIGHT = { low: 0.4, over: 0, night: 0, haze: 0.05 };
 function buildLodge() {
   const sc = L.scene;
-  const sun = new THREE.Vector3(-0.55, 0.06, -0.84).normalize();
-  const { env } = makeSky(sc, renderer, { sunDir: sun, turbidity: 7, rayleigh: 3.2, mie: 0.006, fog: 0xb3aed6, fogDensity: 0.0042 });
+  const sun = new THREE.Vector3(0.84, 0.3, 0.45).normalize();
+  L.sun = sun;
+  const { env } = makeSky(sc, renderer, { photo: true, sunDir: sun, fog: 0xc9cfe6, fogDensity: 0.0014 });
+  const range = makeSkyline(sc); // the big range stands behind the rider here
+  range.rotation.y = Math.PI + 0.12; placeSkyline(range, { x: 0, y: 0, z: 0 });
   L.env = env;
-  sc.environmentIntensity = 0.7;
-  sc.add(new THREE.HemisphereLight(0xb9b2ff, 0xf3e9ef, 0.9));
-  const key = new THREE.DirectionalLight(0xffd2b5, 1.6);
-  key.position.copy(sun).multiplyScalar(40).add(new THREE.Vector3(10, 18, 0));
+  sc.environmentIntensity = 0.4;
+  sc.add(new THREE.HemisphereLight(0xb7c4f2, 0xe6e4f0, 0.9));
+  const key = new THREE.DirectionalLight(0xffd6b0, 3.6);
+  key.position.copy(sun).multiplyScalar(40);
   key.castShadow = renderer.shadowMap.enabled;
   key.shadow.mapSize.set(1024, 1024);
   Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 100 });
@@ -139,24 +146,17 @@ function buildLodge() {
     tube.scale.y = 0.3;
     sc.add(tube);
   }
-  // pines
-  const nt = nearTree(0);
-  const n = 140, inst = new THREE.InstancedMesh(nt.geo, nt.mat, n);
-  inst.castShadow = true;
-  const r = rng(5), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
-  let k = 0;
-  for (let i = 0; i < 600 && k < n; i++) {
-    const x = (r() - 0.5) * 220, z = -6 - r() * 160;
-    if (Math.abs(x) < 6 && z > -20) continue;
+  // snowy spruces: a few big ones close behind the rider, then the forest up the hill
+  const r = rng(5), pines = [];
+  const pine = (x, z, h) => pines.push({ x, y: lh(x, z) - 0.06 * h, z, h, w: h * (0.52 + r() * 0.1) * (r() < 0.5 ? -1 : 1), v: Math.floor(r() * 4), tint: 0.92 + r() * 0.14 });
+  for (const [x, z, h] of [[-4.6, -4.5, 8.5], [-2.7, -8, 7.2], [2.6, -7, 7.8], [4.9, -5.5, 9], [-7.4, -8, 9.5], [7.6, -10, 8.6], [-5.4, -13, 8], [0.9, -15, 7], [5.6, -15, 9], [-1.6, -19, 8]]) pine(x, z, h);
+  for (let i = 0; i < 900 && pines.length < 260; i++) {
+    const x = (r() - 0.5) * 220, z = -16 - r() * 160;
+    if (Math.abs(x) < 4 && z > -30) continue;
     if (x > 0 && x < 22 && z > -56 && z < -30) continue;
-    if (Math.abs(x) < 14 && z > -18) continue;
-    const sc2 = 0.6 + r() * 0.9;
-    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, r() * 6);
-    m.compose(v.set(x, lh(x, z) - 0.3, z), q, s.set(sc2, sc2, sc2));
-    inst.setMatrixAt(k++, m);
+    pine(x, z, 5 + r() * 5);
   }
-  inst.count = k;
-  sc.add(inst);
+  if (cardsOK()) cardMeshes(sc, pines, quality);
   // the chalet, warm windows on
   const ch = new THREE.Mesh(chaletGeometry(9, 8, 6), chaletMaterials());
   ch.position.set(10, lh(10, -44) - 0.4, -44);
@@ -177,20 +177,6 @@ function buildLodge() {
     cable.push(new THREE.Vector3(x - 1.3, y + 6.1, z));
   }
   sc.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cable), 60, 0.02, 4), blue));
-  // far mountains
-  const mg = new THREE.PlaneGeometry(3000, 1400, 150, 70);
-  mg.rotateX(-Math.PI / 2);
-  const mp = mg.attributes.position;
-  for (let i = 0; i < mp.count; i++) {
-    const x = mp.getX(i), z = mp.getZ(i);
-    const d = clamp((-z + 100) / 700, 0, 1);
-    mp.setY(i, d * (180 + 320 * ridged(x / 260, z / 260, 5)) - 20);
-  }
-  mg.computeVertexNormals();
-  mg.setAttribute('groom', new THREE.BufferAttribute(new Float32Array(mp.count), 1));
-  const mtn = new THREE.Mesh(mg, makeSnowMaterial());
-  mtn.position.z = -1100;
-  sc.add(mtn);
   L.snow = new Snowfall(sc, 900, 30);
   L.snow.mat.size = 0.05;
   // the rider, front and centre
@@ -212,6 +198,7 @@ let lights = null;
 let me = null, rider = null, tracks = null, spray = null, wsnow = null;
 let minimapImg = null;
 let mapRuns = null;
+let gates = null;
 
 // coloured course ribbons drawn over the mountain on the park map
 function buildMapRuns(sc) {
@@ -253,7 +240,7 @@ function collectProps(roots) {
     PROPS.push({ o, r, off, p: new THREE.Vector3() });
   };
   for (const root of roots) {
-    if (root.isInstancedMesh || !root.visible) continue; // the bar is hidden until you walk in
+    if (root.isInstancedMesh || (root.geometry && root.geometry.isInstancedBufferGeometry) || !root.visible) continue; // the bar is hidden until you walk in
     if (root.children.length > 3) root.children.forEach(add); else add(root);
   }
 }
@@ -263,7 +250,7 @@ function cullProps(cam) {
 
 async function buildMountain() {
   const sc = W.scene;
-  const { env, sky } = makeSky(sc, renderer);
+  const { env, sky } = makeSky(sc, renderer, { photo: true });
   W.env = env; W.sky = sky;
   lights = makeLights(sc, quality);
   if (!renderer.shadowMap.enabled) lights.sun.castShadow = false;
@@ -297,6 +284,8 @@ async function buildMountain() {
   const ov = params.has('time') || params.has('wx') || params.has('aurora') ? { hour: params.has('time') ? +params.get('time') : undefined, weather: params.get('wx') || undefined, aurora: params.has('aurora') ? +params.get('aurora') : undefined } : null;
   atmos = new Atmos({ scene: sc, sky, lights, renderer, snow: wsnow, sunDir: SUN_DIR, override: ov });
   atmos.floodMats.push(FLOOD);
+  if (backdrop) atmos.skyline = backdrop.place;
+  gates = new Gates(sc, { shadows: quality !== 'low' });
   me = new Skier(career.look());
   me.setEnv(env);
   me.root.userData.keep = true;
@@ -314,7 +303,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=14').then(tpls => {
+  loadPeople('?v=16').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
@@ -343,10 +332,10 @@ async function boot() {
   progress(0.02, 'Waxing skis…');
   try { await Promise.race([Promise.all([document.fonts.load('40px "Permanent Marker"'), document.fonts.load('600 16px "DM Sans"')]), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* draw with fallbacks */ }
   await account.init();
-  if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
+  if (account.user) await syncAccount();
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await Promise.all([texturesReady, kitReady, treesReady, backdropReady]);
+  await Promise.all([texturesReady, skylineReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -361,6 +350,7 @@ async function boot() {
     $('loading').classList.add('out');
     setTimeout(() => { $('loading').hidden = true; }, 700);
     showMenu('home');
+    if (account.user && account.user.cloud && account.synced && !account.named) openSignIn(); // left before picking a rider name
     const code = normCode(params.get('party') || '');
     if (code.length === 5) { history.replaceState(null, '', location.pathname); pendingJoin = code; openParty(); }
   };
@@ -373,7 +363,7 @@ async function boot() {
 let tab = 'home';
 let preview = null; // look being tried on in the lodge
 function showMenu(t = tab) {
-  leaveTownMode();
+  leaveTownMode(); endFinish();
   state = 'menu'; leaveMap();
   $('townBack').hidden = !townReturn;
   paused = false;
@@ -388,11 +378,13 @@ function showMenu(t = tab) {
 function setTab(t) {
   tab = t;
   $('menu').classList.toggle('home', t === 'home');
+  $('menu').classList.toggle('board', t === 'board');
   for (const b of document.querySelectorAll('.nav .tab')) b.classList.toggle('on', b.dataset.tab === t);
   for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== t;
   preview = null;
   L.sk.setLook(career.look());
   if (t === 'home') renderHome();
+  if (t === 'board') renderBoard();
   if (t === 'locker') renderLocker();
   if (t === 'shop') renderShop();
   if (t === 'profile') renderProfile();
@@ -401,17 +393,21 @@ for (const b of document.querySelectorAll('.nav .tab')) b.onclick = () => { soun
 
 function refreshTop() {
   $('coins').textContent = fmtInt(career.data.coins);
-  $('riderName').textContent = account.signedIn ? account.name : 'Rider';
+  $('acctName').textContent = account.signedIn ? account.name : 'Sign in';
   const inParty = party.active;
   $('partyBadge').hidden = !inParty;
   $('partyBadge').textContent = party.players.length;
-  $('modeName').textContent = inParty ? 'Party' : 'Solo';
-  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Free ride all seven parks';
+  $('modeSub').textContent = inParty ? (party.isHost ? `${party.players.length} riders · you pick the park` : `${party.players.length} riders · ${party.players.find(p => p.host)?.name || 'the host'} picks the park`) : 'Pick a run and drop in';
   $('partyCardT').textContent = inParty ? `Party ${party.code}` : 'Ride with friends';
-  $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Make a party of up to 10 riders' : 'Sign in to make a party');
+  $('partyCardS').textContent = inParty ? `${party.players.length} of ${MAX_PLAYERS} riders` : (account.signedIn ? 'Parties of up to 10' : 'Sign in to make a party');
 }
 career.onChange(d => { if (state === 'menu') refreshTop(); account.saveCloud(d); });
-account.onChange(() => { refreshTop(); if (tab === 'profile' && state === 'menu') renderProfile(); });
+account.onChange(() => {
+  // signed out, here or in another tab: the next person on this device starts clean instead of with this rider's scores
+  if (!account.user && account.fb && career.data.uid) { career.reset(); wearLook(); }
+  refreshTop(); if (state !== 'menu') return; if (tab === 'profile') renderProfile(); if (tab === 'home') renderHome(); if (tab === 'board') renderBoard();
+});
+addEventListener('online', () => { if (account.user) syncAccount(); });
 
 function renderHome() {
   const ch = todaysChallenges();
@@ -420,11 +416,105 @@ function renderHome() {
     const p = Math.min(1, (career.data.ch[c.id] || 0) / c.goal);
     return `<div class="row ${done ? 'done' : ''}"><span>${esc(c.text)}</span><span class="coin">${c.reward}</span><span class="p"><i style="width:${p * 100}%"></i></span></div>`;
   }).join('');
+  renderTop3();
 }
+
+// ---------------- leaderboard: the top 10 on each slope, and the top 3 on the lobby's own card
+const lastPark = () => parkById(career.data.lastPark) || parkById('slope');
+const isMe = r => account.user && r.uid === account.user.uid;
+let boardPark = null, top3For = '';
+function renderTop3() {
+  const row = (n, name, score, me) => `<div class="tr ${me ? 'me' : ''}"><i>${n}</i><span>${esc(name)}</span><b>${fmtInt(score)}</b></div>`;
+  if (!board.online) { // no online board: the rider's own best slopes
+    const own = PARKS.filter(p => career.data.best[p.id]).sort((a, b) => career.data.best[b.id] - career.data.best[a.id]).slice(0, 3);
+    $('top3T').textContent = 'Your best runs';
+    $('top3').innerHTML = own.map((p, i) => row(i + 1, p.name, career.data.best[p.id])).join('') || '<p>Finish a slope to set your first score.</p>';
+    return;
+  }
+  const p = lastPark(), key = top3For = p.id;
+  $('top3T').textContent = `Top 3 on ${p.name}`;
+  if (!$('top3').firstChild) $('top3').innerHTML = '<p>Loading…</p>';
+  board.top(p.id).then(rows => {
+    if (top3For !== key) return;
+    $('top3').innerHTML = rows.slice(0, 3).map((r, i) => row(i + 1, isMe(r) ? 'You' : r.name, r.score, isMe(r))).join('') || '<p>No scores here yet. Be the first.</p>';
+  }).catch(() => { if (top3For === key) $('top3').innerHTML = '<p>Can’t reach the leaderboard right now.</p>'; });
+}
+function openBoard(p) { boardPark = p || lastPark(); showMenu('board'); }
+async function renderBoard() {
+  const p = boardPark = boardPark || lastPark();
+  $('bdTabs').innerHTML = PARKS.map(q => `<button data-p="${q.id}" class="${q === p ? 'on' : ''}"><i style="background:${q.color}"></i><span>${esc(q.name)}<small>${esc(q.sub)}</small></span></button>`).join('');
+  for (const b of $('bdTabs').children) b.onclick = () => { sound.click(); boardPark = parkById(b.dataset.p); renderBoard(); };
+  const tabs = $('bdTabs'), on = tabs.querySelector('.on');
+  tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - 60; // on a phone the slopes sit in a row that scrolls
+  $('bdName').textContent = p.name;
+  const row = (n, name, sub, score, me) => `<div class="rw ${me ? 'me' : 'p' + n}"><b class="mk">${n}</b><span>${esc(name)}<small>${esc(sub || '')}</small></span><b class="mk s">${fmtInt(score)}</b></div>`;
+  const mine = career.data.best[p.id] || 0, list = $('bdList'), foot = $('bdFoot');
+  foot.innerHTML = '';
+  if (!board.online) {
+    list.innerHTML = `<p class="msg">The online leaderboard isn’t open yet. Your best runs are kept on this device.</p>${mine ? row('', 'You', career.data.bestTrick[p.id], mine, true) : ''}`;
+    return;
+  }
+  list.innerHTML = '<p class="msg">Loading…</p>';
+  try {
+    const rows = await board.top(p.id);
+    if (boardPark !== p) return;
+    list.innerHTML = rows.map((r, i) => row(i + 1, isMe(r) ? 'You' : r.name, r.trick, r.score, isMe(r))).join('') || '<p class="msg">Nobody has a score on this slope yet. Finish a run to be the first.</p>';
+    if (!account.signedIn) {
+      foot.innerHTML = `<span>${mine ? `Your best here is ${fmtInt(mine)}. ` : ''}Sign in to put your runs on the board.</span><button class="cta sm"><span>Sign in</span><span class="arr">↗</span></button>`;
+      foot.querySelector('button').onclick = () => { sound.click(); openSignIn(); };
+    } else if (mine && !rows.some(isMe)) {
+      const n = await board.rank(p.id, mine);
+      if (boardPark === p) foot.innerHTML = row(n, 'You', career.data.bestTrick[p.id], mine, true);
+    }
+  } catch (e) {
+    if (boardPark !== p) return;
+    list.innerHTML = '<p class="msg">Can’t reach the leaderboard right now.</p><button class="btn">Try again</button>';
+    list.querySelector('button').onclick = () => renderBoard();
+  }
+}
+/** put every best run of this rider on the board (after signing in, or a new name) */
+async function postBests() {
+  try {
+    const put = await Promise.all(PARKS.filter(p => career.data.best[p.id]).map(p => board.submit(p.id, career.data.best[p.id], career.data.bestTrick[p.id])));
+    if (put.some(Boolean) && state === 'menu') { if (tab === 'home') renderTop3(); if (tab === 'board') renderBoard(); }
+  } catch (e) { console.warn('leaderboard', e); }
+}
+
+// ---------------- music player: in the lobby and on the pause screen
+function renderPlayers() {
+  const pl = sound.playlist, on = sound.musicOn;
+  for (const el of document.querySelectorAll('.player')) {
+    el.classList.toggle('off', !on);
+    el.querySelector('span').lastChild.textContent = pl.track.title;
+    el.querySelector('em').textContent = on ? 'Now playing' : 'Paused';
+    el.querySelector('[data-m=play]').setAttribute('aria-label', on ? 'Pause music' : 'Play music');
+  }
+}
+function setMusicOn(on) { S.music = on; sound.setMusic(on); career.save(); renderPlayers(); }
+for (const el of document.querySelectorAll('.player')) {
+  const ic = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+  el.innerHTML = `<i class="eq"><b></b><b></b><b></b><b></b></i><span><em></em>-</span>
+    <button data-m="prev" aria-label="Previous song">${ic('M7 5 V19 M19 5 L10 12 L19 19 Z')}</button>
+    <button data-m="play">${ic('M9 5 V19 M15 5 V19').replace('<svg', '<svg class="pa"')}${ic('M8 5 L19 12 L8 19 Z').replace('<svg', '<svg class="pl"')}</button>
+    <button data-m="next" aria-label="Next song">${ic('M17 5 V19 M5 5 L14 12 L5 19 Z')}</button>`;
+  el.onclick = e => {
+    const b = e.target.closest('[data-m]'); if (!b) return;
+    if (b.dataset.m === 'play') { setMusicOn(!sound.musicOn); return; }
+    if (!sound.musicOn) setMusicOn(true);
+    sound.playlist[b.dataset.m]();
+  };
+}
+sound.playlist.onChange(renderPlayers);
+renderPlayers();
 
 $('rideBtn').onclick = () => { sound.click(); showParks(); };
 $('partyCard').onclick = () => { sound.click(); openParty(); };
 $('lockerCard').onclick = () => { sound.click(); setTab('locker'); };
+$('boardCard').onclick = () => { sound.click(); openBoard(); };
+$('top3Card').onclick = () => { sound.click(); openBoard(); };
+$('coins').onclick = () => { sound.click(); setTab('shop'); };
+$('brand').onclick = () => { sound.click(); setTab('home'); };
+$('acctBtn').onclick = () => { sound.click(); if (account.signedIn) setTab('profile'); else openSignIn(); };
 $('partyBtn').onclick = () => { sound.click(); if (!$('drawer').hidden) closeDrawer(); else openParty(); };
 $('settingsBtn').onclick = () => { sound.click(); openSettings(); };
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => { sound.click(); ({ howto: openHowTo, settings: openSettings, credits: openCredits })[b.dataset.open](); };
@@ -440,7 +530,7 @@ function renderLocker() {
   for (const b of $('owned').children) {
     const it = ITEM[b.dataset.id];
     const look = career.look({ ...career.data.equip, [it.slot]: it.id });
-    thumbs.get('w-' + it.id + '-' + career.data.skin + '-' + JSON.stringify(career.data.equip), look, it.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    thumbs.get('w-' + it.id + '-' + (career.data.who ? 'w' : 'm') + career.data.skin + '-' + JSON.stringify(career.data.equip), look, it.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
     b.onclick = () => {
       sound.click();
       if (!career.owns(it.id)) { openBuy({ kind: 'item', item: it }); return; }
@@ -451,6 +541,12 @@ function renderLocker() {
       party.updateMe(meInfo());
       renderLocker();
     };
+  }
+  $('who').innerHTML = ['Man', 'Woman'].map((n, i) => `<button class="${(career.data.who ? 1 : 0) === i ? 'on' : ''}" data-i="${i}"><img alt=""><span>${n}</span></button>`).join('');
+  for (const b of $('who').children) {
+    const i = +b.dataset.i, look = career.look(undefined, undefined, i);
+    thumbs.get('f-' + i + career.data.skin + '-' + JSON.stringify(career.data.equip), look, 'face').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    b.onclick = () => { sound.click(); career.data.who = i; career.save(); L.sk.setLook(career.look()); me && me.setLook(career.look()); party.updateMe(meInfo()); renderLocker(); };
   }
   $('skins').innerHTML = SKIN_TONES.map((c, i) => `<button style="background:${c}" class="${career.data.skin === i ? 'on' : ''}" data-i="${i}" aria-label="Skin tone ${i + 1}"></button>`).join('');
   for (const b of $('skins').children) b.onclick = () => { career.data.skin = +b.dataset.i; career.save(); L.sk.setLook(career.look()); me && me.setLook(career.look()); party.updateMe(meInfo()); renderLocker(); };
@@ -477,7 +573,7 @@ function renderShop() {
   for (const b of document.querySelectorAll('#shopScroll .item')) {
     const o = b.dataset.k === 'look' ? { kind: 'look', look: LOOKS.find(l => l.id === b.dataset.id) } : { kind: 'item', item: ITEM[b.dataset.id] };
     const look = lookFor(o);
-    thumbs.get('s-' + b.dataset.id + '-' + career.data.skin, look, o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    thumbs.get('s-' + b.dataset.id + '-' + (career.data.who ? 'w' : 'm') + career.data.skin, look, o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
     b.onclick = () => { sound.click(); openBuy(o); };
   }
   const tick = () => {
@@ -508,7 +604,7 @@ function openBuy(o) {
     ${owned ? '<button class="cta sm" id="buyWear"><span>Wear it</span><span class="arr">↗</span></button>' :
     `<button class="cta sm" id="buyGo" ${can ? '' : 'disabled'}><span>${can ? 'Buy and wear' : 'Need ' + fmtInt(price - career.data.coins) + ' more'}</span><span class="coin" style="font-family:var(--body);font-size:18px">${fmtInt(price)}</span></button>`}
     <button class="btn" id="buyClose">Close</button>`);
-  thumbs.get('b-' + (o.kind === 'look' ? o.look.id : o.item.id) + '-' + career.data.skin, lookFor(o), o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const i = $('buyImg'); if (i) i.src = u; });
+  thumbs.get('b-' + (o.kind === 'look' ? o.look.id : o.item.id) + '-' + (career.data.who ? 'w' : 'm') + career.data.skin, lookFor(o), o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const i = $('buyImg'); if (i) i.src = u; });
   const wear = () => { for (const id of ids) career.equip(id); L.sk.setLook(career.look()); me && me.setLook(career.look()); rider && (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board'); party.updateMe(meInfo()); };
   if ($('buyGo')) $('buyGo').onclick = () => { if (career.buy(ids, price)) { sound.coins(); wear(); closeModal(); toast(`${name} is yours`); if (tab === 'shop') renderShop(); else if (tab === 'locker') renderLocker(); } };
   if ($('buyWear')) $('buyWear').onclick = () => { wear(); closeModal(); toast(`Wearing ${name}`); if (tab === 'locker') renderLocker(); };
@@ -532,7 +628,7 @@ function renderProfile() {
     <div class="caps" style="margin-top:8px">Best runs</div>${best}</div>`;
   if ($('pfIn')) $('pfIn').onclick = () => openSignIn();
   if ($('pfOut')) $('pfOut').onclick = async () => { if (party.active) party.leave(); await account.signOut(); renderProfile(); refreshTop(); };
-  if ($('pfSave')) $('pfSave').onclick = () => { account.rename($('pfName').value); party.updateMe(meInfo()); toast('Name saved'); };
+  if ($('pfSave')) $('pfSave').onclick = () => { if (!account.rename($('pfName').value)) { toast('Use at least 2 letters'); return; } party.updateMe(meInfo()); career.save(); postBests(); toast('Name saved'); };
 }
 
 // ------------------------------------------------------------------ modals
@@ -565,7 +661,7 @@ function openCredits() {
   modal(`<div class="mk">Credits</div>
     <p>Fönn is made by Einar Kári for einarkari.com. Built with three.js.</p>
     <p>The rider's clothes and gear and the snowy spruce trees are modelled in Blender. Snow, rock, fabric, bark, wood and corrugated iron textures are generated with Higgsfield.</p>
-    <p>Fonts: Permanent Marker (Apache 2.0) and DM Sans (Open Font License). Every sound and the lodge music are made live in your browser.</p>
+    <p>Fonts: Permanent Marker (Apache 2.0) and DM Sans (Open Font License). The songs are made with ElevenLabs Music on Higgsfield. Every other sound is made live in your browser.</p>
     <p>Parties travel through free public message relays (EMQX and HiveMQ).</p>
     <button class="btn" onclick="document.getElementById('modal').hidden=true">Close</button>`);
 }
@@ -573,49 +669,108 @@ function openSettings() {
   modal(`<div class="mk">Settings</div>
     <div class="range"><span>Graphics</span><select id="stQ">${['low', 'medium', 'high', 'ultra'].map(q => `<option value="${q}" ${q === quality ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}${q === 'low' ? ' (best for iPad)' : ''}</option>`).join('')}</select></div>
     <div class="range"><span>Volume</span><input type="range" id="stV" min="0" max="1" step="0.05" value="${S.volume}" style="padding:0"></div>
-    <div class="range"><span>Lodge music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
+    <div class="range"><span>Music</span><select id="stM"><option value="1" ${S.music ? 'selected' : ''}>On</option><option value="0" ${S.music ? '' : 'selected'}>Off</option></select></div>
     <div class="range"><span>Camera</span><select id="stC"><option value="0.8" ${S.cam == 0.8 ? 'selected' : ''}>Close</option><option value="1" ${S.cam == 1 ? 'selected' : ''}>Normal</option><option value="1.3" ${S.cam == 1.3 ? 'selected' : ''}>Far</option></select></div>
     <p id="stNote" style="color:var(--dim);font-size:14px"></p>
     <button class="btn" id="stClose">Done</button>`);
   $('stV').oninput = e => { S.volume = +e.target.value; sound.setVolume(S.volume); career.save(); };
-  $('stM').onchange = e => { S.music = e.target.value === '1'; sound.musicOn = S.music; sound.music(state === 'menu'); career.save(); };
+  $('stM').onchange = e => setMusicOn(e.target.value === '1');
   $('stC').onchange = e => { S.cam = +e.target.value; career.save(); };
   $('stQ').onchange = e => { S.quality = e.target.value; career.save(); $('stNote').innerHTML = 'New graphics settings apply after a reload. <button class="btn" onclick="location.reload()">Reload now</button>'; };
   $('stClose').onclick = closeModal;
 }
 
-function openSignIn(after) {
-  if (account.cloud) {
-    modal(`<div class="mk">Sign in</div><p>Sign in to make parties and ride with friends. Your gear and flakes are saved to your account.</p>
-      <input id="siName" placeholder="Rider name (new accounts)" maxlength="16"><input id="siEmail" type="email" placeholder="Email"><input id="siPass" type="password" placeholder="Password">
-      <div class="err" id="siErr"></div>
-      <div class="row"><button class="btn hot" id="siIn">Sign in</button><button class="btn" id="siUp">Create account</button></div>
-      <button class="btn" id="siG">Continue with Google</button><button class="btn" id="siX">Not now</button>`);
-    const run = async fn => { try { $('siErr').textContent = ''; await fn(); closeModal(); refreshTop(); if (after) after(); } catch (e) { $('siErr').textContent = account.errorText(e); } };
-    $('siIn').onclick = () => run(() => account.signInEmail($('siEmail').value, $('siPass').value));
-    $('siUp').onclick = () => run(() => account.signUp($('siName').value || 'Rider', $('siEmail').value, $('siPass').value));
-    $('siG').onclick = () => run(() => account.signInGoogle());
-  } else {
-    modal(`<div class="mk">Sign in</div><p>Pick a rider name. Friends see it in parties and above your head on the mountain. Your profile is kept on this device.</p>
-      <input id="siName" placeholder="Rider name" maxlength="16" autocomplete="nickname">
-      <div class="err" id="siErr"></div>
-      <button class="cta sm" id="siIn"><span>Sign in</span><span class="arr">↗</span></button>
-      <button class="btn" id="siX">Not now</button>`);
-    const go = () => { try { account.signInLocal($('siName').value); closeModal(); refreshTop(); toast(`Welcome, ${account.name}`); if (after) after(); } catch (e) { $('siErr').textContent = e.message; } };
-    $('siIn').onclick = go;
-    $('siName').onkeydown = e => { if (e.key === 'Enter') go(); };
-    setTimeout(() => $('siName') && $('siName').focus(), 50);
-  }
-  $('siX').onclick = () => { closeModal(); pendingJoin = ''; };
+// ---------------- signing in: the rider on the left, the form on the right (over the lobby or the finish screen)
+let signing = false;
+function closeSignIn() { signing = false; $('signin').hidden = true; $('signin').innerHTML = ''; document.body.classList.remove('signing'); }
+/** @param after called once signed in; @param mode 'up' = new account, 'in' = existing one */
+function openSignIn(after, mode = 'up') {
+  signing = true;
+  document.body.classList.add('signing');
+  const el = $('signin'), cloud = account.cloud, pickName = cloud && account.signedIn; // signed in with Google, no rider name yet
+  const arrow = '<svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg>';
+  const field = (id, ph, type, auto, more = '') => `<input id="${id}" type="${type}" placeholder="${ph}" aria-label="${ph}" autocomplete="${auto}" ${more}>`;
+  const nameField = field('siName', 'Rider name', 'text', 'nickname', 'maxlength="16"');
+  const text = !cloud ? ['Pick a rider name', 'Friends see it in parties and above your head on the mountain. Your profile is kept on this device.', 'Sign in']
+    : pickName ? ['Pick a rider name', 'This is the name everyone sees on the leaderboard and on the mountain.', 'Save name']
+      : mode === 'up' ? ['Join the leaderboard', 'Sign in and your best run on every slope counts. Your gear and flakes follow you to any device.', 'Create account']
+        : ['Welcome back', 'Sign in with the email you used before.', 'Sign in'];
+  el.innerHTML = `<form class="sg" novalidate>
+    <h2 class="mk">${text[0]}</h2><p>${text[1]}</p>
+    ${cloud && !pickName ? '<button type="button" class="gb" id="siG"><svg viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.4z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3a11.5 11.5 0 0 0 10.2 6.3z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5.1c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 6.8l3.8 3C6.5 7.1 9 5.1 12 5.1z"/></svg>Continue with Google</button><div class="or">or use your email</div>' : ''}
+    ${!cloud || pickName || mode === 'up' ? nameField : ''}
+    ${cloud && !pickName ? field('siEmail', 'Email', 'email', 'email') + field('siPass', 'Password', 'password', mode === 'up' ? 'new-password' : 'current-password') : ''}
+    <div class="err" id="siErr" role="alert"></div>
+    <button class="cta" id="siGo"><span>${text[2]}</span>${arrow}</button>
+    <div class="lnk">${cloud && !pickName ? `<button type="button" id="siSwap">${mode === 'up' ? 'I already have an account' : 'Make a new account'}</button>` : ''}<button type="button" id="siX">${pickName ? 'Sign out' : 'Keep playing as a guest'}</button></div>
+  </form>`;
+  el.hidden = false;
+  let busy = false;
+  const run = async fn => {
+    if (busy) return;
+    busy = true; $('siErr').textContent = ''; $('siGo').disabled = true;
+    try {
+      await fn();
+      if (signing && account.user.cloud) await fetchSave();
+      if (!signing) { if (account.user && account.user.cloud) account.signOut(); return; } // went back to being a guest meanwhile
+      if (account.user.cloud && !account.named) { openSignIn(after); return; }
+      closeSignIn(); ownGame(); refreshTop();
+      postBests();
+      party.updateMe(meInfo());
+      toast(`Welcome, ${account.name}`);
+      if (after) after();
+    } catch (e) { if ($('siErr')) { $('siErr').textContent = account.errorText(e); $('siGo').disabled = false; } } finally { busy = false; }
+  };
+  el.firstChild.onsubmit = e => {
+    e.preventDefault(); sound.click();
+    const v = id => $(id) ? $(id).value : '';
+    run(async () => {
+      if (!cloud) account.signInLocal(v('siName'));
+      else if (pickName) { if (!account.rename(v('siName'))) throw new Error('Pick a rider name with at least 2 letters.'); }
+      else if (mode === 'up') await account.signUp(v('siName'), v('siEmail'), v('siPass'));
+      else await account.signInEmail(v('siEmail'), v('siPass'));
+    });
+  };
+  if ($('siG')) $('siG').onclick = () => run(() => account.signInGoogle());
+  if ($('siSwap')) $('siSwap').onclick = () => openSignIn(after, mode === 'up' ? 'in' : 'up');
+  $('siX').onclick = () => { closeSignIn(); pendingJoin = ''; if (account.user && account.user.cloud) account.signOut(); };
+  if (!isTouch) el.querySelector('input').focus();
+}
+/** the account's saved game replaces the guest's, but keeps any better runs just made as a guest */
+async function fetchSave() {
+  if (account.synced) return;
+  const d = await account.loadSave();
+  if (!account.synced) return;
+  if (career.data.uid && career.data.uid !== account.user.uid) career.reset(); // somebody else's game
+  const here = career.data;
+  if (!d) return; // a new account carries on with the game played so far
+  // runs this account made here that never reached the cloud: the game on this device is the newer one
+  if (here.uid && here.stats.points > ((d.stats || {}).points || 0)) return;
+  career.adopt(d);
+  for (const id in here.best) career.best(id, here.best[id], (here.bestTrick || {})[id]);
+  wearLook();
+}
+/** from here on the game on this device belongs to the account, and is saved to it */
+function ownGame() { career.data.uid = account.user.cloud ? account.user.uid : ''; career.save(); }
+/** at the start, or back online: fetch the save of a rider who is already signed in */
+async function syncAccount() {
+  if (!account.user.cloud || account.synced) return;
+  try { await fetchSave(); if (account.synced && account.named) { ownGame(); postBests(); } } catch (e) { /* offline */ }
+}
+function wearLook() {
+  if (L.sk) L.sk.setLook(career.look());
+  if (me) me.setLook(career.look());
+  if (rider) { rider.stats = career.skiStats(); rider.board = career.look().skis.kind === 'board'; }
 }
 
 // ------------------------------------------------------------------ party
 let pendingJoin = '';
 const remotes = new Map();
-function meInfo() { return { name: account.name, equip: career.data.equip, skin: career.data.skin, score: session.score }; }
+function meInfo() { return { name: account.name, equip: career.data.equip, skin: career.data.skin, who: career.data.who ? 1 : 0, score: session.score }; }
 
 function openParty() {
-  if (!account.signedIn) { openSignIn(() => openParty()); return; }
+  if (account.signedIn && account.cloud && !account.synced) { syncAccount().then(() => { if (account.synced) openParty(); else toast('No connection. Check your internet and try again.'); }); return; }
+  if (!account.signedIn || (account.cloud && !account.named)) { openSignIn(() => openParty()); return; }
   $('drawer').hidden = false;
   renderDrawer();
   if (pendingJoin && !party.active) { const c = pendingJoin; pendingJoin = ''; joinParty(c); }
@@ -712,10 +867,10 @@ function syncRemotes() {
   for (const p of party.players) {
     if (p.id === party.myId) continue;
     let r = remotes.get(p.id);
-    const key = JSON.stringify(p.equip) + p.skin + p.name + p.color;
+    const key = JSON.stringify(p.equip) + p.skin + (p.who | 0) + p.name + p.color;
     if (r && r.key === key) continue;
     if (!r) {
-      const sk = new Skier(career.look(p.equip || {}, p.skin));
+      const sk = new Skier(career.look(p.equip || {}, p.skin, p.who | 0));
       sk.setEnv(W.env);
       sk.root.visible = false;
       sk.root.userData.keep = true;
@@ -731,7 +886,7 @@ function syncRemotes() {
     r.sk.root.add(r.tag);
   }
 }
-function sk_setLook(r, p) { r.sk.setLook(career.look(p.equip || {}, p.skin)); }
+function sk_setLook(r, p) { r.sk.setLook(career.look(p.equip || {}, p.skin, p.who | 0)); }
 function dropRemote(id) { const r = remotes.get(id); if (!r) return; W.scene.remove(r.sk.root); remotes.delete(id); renderRoster(); }
 function clearRemotes() { for (const id of [...remotes.keys()]) dropRemote(id); }
 
@@ -810,7 +965,7 @@ let selPark = null;
 const SUMMIT_PARK = { id: 'summit', name: 'Toppurinn', sub: 'Summit free ride', level: 'Free ride', color: '#ffffff', blurb: 'The very top of Fannfell. Ski anywhere you like: trees, gullies, the open bowl, then drop into any park on the way down.' };
 function leaveMap() { renderer.toneMappingExposure = 0.9; if (mapRuns) mapRuns.visible = false; }
 function showParks() {
-  leaveTownMode(); townReturn = null;
+  leaveTownMode(); townReturn = null; endFinish();
   state = 'parks';
   input.enabled = false;
   closeModal();
@@ -826,7 +981,7 @@ function showParks() {
   renderPinfo();
   aerialT = 0;
 }
-$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.00017; me.root.visible = true; showMenu('home'); };
+$('parksBack').onclick = () => { sound.click(); W.scene.fog.density = 0.0003; me.root.visible = true; showMenu('home'); };
 function parkAnchor(p) {
   if (p.id === 'summit') return new THREE.Vector3(SUMMIT.x, natural(SUMMIT.x, SUMMIT.z) + 30, SUMMIT.z);
   const s = p.L * ({ plumb: 0.5, bigair: 0.25, pipe: 0.4, slope: 0.3, jib: 0.4, yard: 0.4 }[p.id] || 0.35);
@@ -904,6 +1059,11 @@ function aerialCamera(dt) {
       }
     }
   }
+  // no room above or below: stand them side by side
+  for (let i = 0; i < L.length; i++) for (let j = 0; j < i; j++) {
+    const a = L[i].x < L[j].x ? L[i] : L[j], b = a === L[i] ? L[j] : L[i], gap = (a.w + b.w) / 2 + 6 - (b.x - a.x);
+    if (gap > 0 && Math.abs(a.y - b.y) < a.h + 4) { a.x -= gap / 2; b.x += gap / 2; }
+  }
   for (const l of L) {
     l.el.style.left = l.x + 'px';
     l.el.style.top = l.y + 'px';
@@ -921,7 +1081,7 @@ let run = null;
 let runAway = 0;
 let trickT = 0;
 let liftBar = null;
-let chaseYaw = 0;
+let chaseYaw = 0, camRoll = 0;
 let lastSpeedEvent = 0;
 
 // friends in a party start side by side at the gate instead of inside each other
@@ -936,19 +1096,19 @@ function goRide(parkId) {
   const p = parkById(parkId);
   townReturn = null;
   fadeThen(() => {
-    leaveTownMode();
-    W.scene.fog.density = 0.00017;
+    leaveTownMode(); endFinish();
+    W.scene.fog.density = 0.0003;
     me.root.visible = true;
     me.setLook(career.look());
     (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board');
     spawnAt(p);
     placeChase(true);
-    combo = null; run = null;
+    combo = null; run = null; gateRow = 0; cullT = 0;
     state = 'ride'; leaveMap();
-    paused = false;
+    paused = false; rider.frozen = false; // a party host can pick a park while you are paused
     input.enabled = true;
     input.clearHits();
-    $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true;
+    $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
     document.body.classList.add('riding');
     $('hudPark').textContent = p ? p.name : SUMMIT_PARK.name;
     sound.music(false);
@@ -964,15 +1124,16 @@ function fadeThen(fn) {
 function respawn() {
   const p = parkById(rideParkId);
   bankCombo();
-  run = null;
-  fadeThen(() => { spawnAt(p); placeChase(true); $('summary').hidden = true; $('liftui').hidden = true; });
+  run = null; gateRow = 0;
+  fadeThen(() => { endFinish(); spawnAt(p); placeChase(true); $('liftui').hidden = true; });
 }
 
 function onLand(e) {
   const st = career.data.stats;
   st.airTime += e.air;
+  if (run && e.air > 0.45) { run.air += e.air; run.jumps++; }
   if (e.trick) {
-    addTrick(e.trick.name, e.trick.pts, e.trick.big);
+    addTrick(e.trick.name, e.trick.pts, e.trick.big, { grab: e.trick.grab, air: e.trick.pts - e.trick.grab });
     const deg = (e.trick.name.match(/(\d{3,4})/) || [0, 0])[1] | 0;
     const flips = /Double|Triple/.test(e.trick.name) ? 2 : /flip|Cork|Rodeo|Misty/.test(e.trick.name) ? 1 : 0;
     challengeEvent({ type: 'air', name: e.trick.name, deg, flips, front: /Front|Misty/.test(e.trick.name), grab: /Mute|Safety|Japan|Tail/.test(e.trick.name), park: currentParkId(), pts: e.trick.pts });
@@ -980,7 +1141,7 @@ function onLand(e) {
 }
 function onGrind(res) {
   career.data.stats.railDist += res.dist;
-  addTrick(res.name, res.pts, false);
+  addTrick(res.name, res.pts, false, { rail: res.pts });
   challengeEvent({ type: 'grind', dist: res.dist });
 }
 // ---------------- yard sale: on a hard fall the skis come off and tumble down the hill on their own
@@ -1005,7 +1166,7 @@ function yardSale() {
 function clearYard() {
   for (const y of yard) W.scene.remove(y.m);
   yard.length = 0;
-  if (me) { me.parts.skiL.visible = true; me.parts.skiR.visible = true; }
+  if (me) { me.parts.skiL.visible = me.parts.skiR.visible = !me.isBoard; }
 }
 const _yq = new THREE.Quaternion(), _yn = new THREE.Vector3(), _ym = new THREE.Matrix4(), _yf = new THREE.Vector3(), _yl = new THREE.Vector3();
 function updateYardSale(dt) {
@@ -1043,7 +1204,7 @@ function onBail(why, info = {}) {
   career.data.stats.bails++;
   if (combo) showTrick({ n: 'Bail!', p: why ? why : 'Combo lost', c: combo ? `${fmtInt(combo.pts)} lost` : '' }, true);
   else showTrick({ n: 'Bail!', p: why || '', c: '' }, true);
-  combo = null;
+  combo = null; gateRow = 0;
   party.sendEvent({ k: 'bail' });
 }
 function onLiftEnd(L) {
@@ -1053,8 +1214,11 @@ function onLiftEnd(L) {
 }
 function currentParkId() { const pa = parkAt(rider.pos.x, rider.pos.z); return pa && pa.w > 0.5 ? pa.p.id : null; }
 
-function addTrick(name, pts, big) {
+/** what a combo's points came from, for the run summary */
+function share(parts) { const s = combo.parts || (combo.parts = {}); for (const k in parts) s[k] = (s[k] || 0) + parts[k]; }
+function addTrick(name, pts, big, parts) {
   if (!combo) combo = { names: [], pts: 0, n: 0, t: 0 };
+  share(parts);
   combo.names.push(name);
   combo.pts += pts;
   combo.n++;
@@ -1067,11 +1231,35 @@ function addTrick(name, pts, big) {
   sound.trick(big);
   party.sendEvent({ k: 'trick', name, pts });
 }
+/** slalom gates: each one made keeps the combo alive and adds a few points, more for every gate in a row */
+let gateRow = 0;
+function passGates(x0, z0) {
+  if (rider.pos.z - z0 > 5 || rider.pos.z <= z0) return; // teleports and going uphill don't count
+  const c = Gates.crossed(x0, z0, rider.pos.x, rider.pos.z);
+  if (!c) return;
+  if (!c.hit) { gateRow = 0; return; }
+  gateRow++;
+  const pts = 20 + 5 * Math.min(8, gateRow - 1);
+  if (!combo) combo = { names: [], pts: 0, n: 0, t: 0, gates: 0 };
+  // gates count toward the multiplier one step for every three, so tricks still pay best
+  combo.gates = (combo.gates || 0) + 1;
+  combo.pts += pts;
+  share({ gate: pts });
+  if (run) run.gates++;
+  if (combo.n === 0 || combo.gates % 3 === 0) combo.n++;
+  combo.t = Math.max(combo.t, 3.2);
+  showTrick({ n: gateRow > 1 ? `Gate x${gateRow}` : 'Gate', p: '+' + fmtInt(pts), c: combo.n > 1 ? `Combo x${Math.min(8, combo.n)} · ${fmtInt(combo.pts)}` : '' });
+  sound.gate(gateRow);
+}
 function bankCombo() {
   if (!combo) return;
   const total = combo.pts * Math.min(8, combo.n);
   session.score += total;
-  if (run) run.score += total;
+  if (run) {
+    run.score += total;
+    for (const k in combo.parts) run.parts[k] += combo.parts[k] * Math.min(8, combo.n);
+    run.bestCombo = Math.max(run.bestCombo, Math.min(8, combo.n));
+  }
   career.data.stats.points += total;
   const coins = total / 20;
   session.coins += coins;
@@ -1104,10 +1292,11 @@ function trackRun(dt) {
   const pa = parkAt(rider.pos.x, rider.pos.z);
   const inCore = pa && Math.abs(pa.d) < pa.p.hw + 6 && pa.w > 0.3;
   if (!run && inCore && pa.s > 4 && pa.s < 60 && (rider.state === 'ground' || rider.state === 'air')) {
-    run = { park: pa.p, score: 0, tricks: [], t0: performance.now() };
-    $('summary').hidden = true;
+    run = { park: pa.p, score: 0, tricks: [], t: 0, top: 0, air: 0, jumps: 0, gates: 0, bestCombo: 1, parts: { air: 0, grab: 0, rail: 0, gate: 0 } };
+    endFinish();
   }
   if (!run) return;
+  run.t += dt; run.top = Math.max(run.top, rider.speed);
   if (inCore && pa.p === run.park) {
     runAway = 0;
     if (pa.s > run.park.L - 20) finishRun();
@@ -1120,29 +1309,117 @@ function finishRun() {
   const p = r.park;
   career.data.stats.runs++;
   const prevBest = career.data.best[p.id] || 0;
-  if (r.score > prevBest) career.data.best[p.id] = r.score;
+  const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
+  career.best(p.id, r.score, best && best.name);
+  career.data.lastPark = p.id;
   career.save();
   challengeEvent({ type: 'run', score: r.score, park: p.id });
-  const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
-  const el = $('summary');
-  el.hidden = false;
-  el.innerHTML = `<div class="caps">${esc(p.name)} · run complete</div><div class="big">${fmtInt(r.score)}</div>
-    <div class="caps" style="color:${r.score > prevBest && r.score > 0 ? 'var(--mint)' : 'var(--dim)'}">${r.score > prevBest && r.score > 0 ? 'New best run!' : 'Best ' + fmtInt(Math.max(prevBest, r.score))}</div>
-    <div class="list">${r.tricks.length ? r.tricks.map(t => `<div><span>${esc(t.name)}</span><b>${fmtInt(t.pts)}</b></div>`).join('') : '<div><span>No tricks this run</span></div>'}</div>
-    ${best ? `<p style="margin:0 0 12px">Best trick: <b>${esc(best.name)}</b></p>` : ''}
-    <div class="btns"><button class="cta sm" id="smLift"><span>Ride the lift</span><span class="k">E</span></button><button class="cta sm" id="smSkip"><span>Skip the lift</span><span class="k">F</span></button><button class="btn" id="smParks">Choose a park</button></div>`;
-  $('smLift').onclick = () => rideLiftFromEnd(p, false);
-  $('smSkip').onclick = () => rideLiftFromEnd(p, true);
-  $('smParks').onclick = () => { $('summary').hidden = true; showParks(); };
+  r.posted = r.score > prevBest ? board.submit(p.id, r.score, best && best.name) : Promise.resolve(false);
+  r.posted.catch(e => console.warn('leaderboard', e));
   summaryPark = p;
+  // let the hockey stop play out, then cut to the finish screen
+  clearTimeout(finishT);
+  finishT = setTimeout(() => { if (summaryPark === p && state === 'ride') fadeThen(() => { if (summaryPark === p && state === 'ride') showFinish(r, best, prevBest); }); }, 1500);
+}
+
+// ---------------- the finish screen: the rider among the trees, skis in hand, and the run in numbers
+let finishT = 0, finish = false;
+const mmss = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function showFinish(r, best, prevBest) {
+  const p = r.park, s = r.parts, pb = r.score > prevBest && r.score > 0;
+  finish = true; rider.frozen = true;
+  document.body.classList.add('finish');
+  L.sk.setLook(career.look());
+  L.sk.pose({ mode: 'lobby', crouch: 0.04 }); L.sk.update(1, true);
+  sound.quiet(); sound.music(true);
+  toggleBigMap(false); input.release();
+  const row = (n, v, sub) => `<div class="r"><span>${n}${sub ? `<small>${sub}</small>` : ''}</span><b class="mk">+${fmtInt(v)}</b></div>`;
+  const stat = (n, v, u) => `<div><div class="caps">${n}</div><b class="mk">${v}</b>${u ? `<i>${u}</i>` : ''}</div>`;
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const el = $('summary');
+  el.innerHTML = `<div class="fin">
+    <div class="caps">${esc(p.name)} · ${esc(p.sub)}</div>
+    <h2 class="mk">Run complete</h2>
+    <div class="top">
+      <div class="tot"><div class="caps">Total score</div><div class="mk big ${r.score > 99999 ? 'long' : ''}" id="finTotal">0</div>
+        <div class="pb caps ${pb ? 'new' : ''}">${pb ? '<svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg>New personal best' : `Personal best ${fmtInt(Math.max(prevBest, r.score))}`}</div></div>
+      <div class="rows">
+        ${row('Tricks &amp; airtime', s.air, r.bestCombo > 1 ? `best combo x${r.bestCombo}` : '')}${row('Grabs', s.grab)}${row('Rails &amp; slides', s.rail)}${row('Gates', s.gate, r.gates ? n(r.gates, 'gate') + ' made' : '')}
+      </div>
+    </div>
+    <div class="nums">${stat('Run time', mmss(r.t))}${stat('Top speed', Math.round(r.top * 3.6), 'km/h')}${stat('Airtime', r.air.toFixed(1), 's')}${stat('Landed', r.jumps, r.jumps === 1 ? 'jump' : 'jumps')}</div>
+    <div class="bt"><span class="caps">Best trick</span><span class="nm">${best ? esc(best.name) : 'No tricks this run'}</span>${best ? `<b class="mk">+${fmtInt(best.pts)}</b>` : ''}</div>
+    <button class="again" id="smSkip"><svg viewBox="0 0 24 24"><path d="M3 7 L21 3 M12 5 V9 M6 9 H18 A2 2 0 0 1 20 11 V18 A2 2 0 0 1 18 20 H6 A2 2 0 0 1 4 18 V11 A2 2 0 0 1 6 9 Z M4 14 H20 M12 9 V14"/></svg><span class="mk">Ride again</span><span class="k">F</span><svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg></button>
+    <div class="btns">
+      <button id="smLift"><svg viewBox="0 0 24 24"><path d="M4 20 L20 4 M12 12 V18 M8 18 H16"/></svg>Ride the lift <span class="k">E</span></button>
+      ${account.signedIn ? '' : '<button id="smSign"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21 C5 15 19 15 20 21"/></svg>Sign in to save</button>'}
+      <button id="smBoard"><svg viewBox="0 0 24 24"><path d="M7 4 H17 V10 A5 5 0 0 1 7 10 Z M7 6 H3 C3 10 5 11 7 11 M17 6 H21 C21 10 19 11 17 11 M12 15 V19 M8 20 H16"/></svg>Leaderboard</button>
+      <button id="smParks"><svg viewBox="0 0 24 24"><path d="M3 6 L9 4 L15 6 L21 4 V18 L15 20 L9 18 L3 20 Z M9 4 V18 M15 6 V20"/></svg>Change park</button>
+      <button id="smLobby"><svg viewBox="0 0 24 24"><path d="M2 20 L9 7 L13 13 L15.5 10 L22 20 Z"/></svg>Lobby</button>
+    </div>
+  </div>`;
+  el.hidden = false; el.scrollTop = 0;
+  $('smLift').onclick = () => { sound.click(); rideLiftFromEnd(p, false); };
+  $('smSkip').onclick = () => { sound.click(); rideLiftFromEnd(p, true); };
+  $('smParks').onclick = () => { sound.click(); showParks(); };
+  $('smBoard').onclick = () => { sound.click(); openBoard(p); };
+  // a run that made it onto the board says where
+  r.posted.then(async ok => { if (!ok) return; const k = await board.rank(p.id, r.score), pb = el.querySelector('.pb'); if (finish && pb && k <= 10) pb.lastChild.textContent = `New personal best · number ${k} on the leaderboard`; }).catch(() => {});
+  $('smLobby').onclick = () => { sound.click(); showMenu('home'); };
+  if ($('smSign')) $('smSign').onclick = () => { sound.click(); openSignIn(() => { if ($('smSign')) $('smSign').remove(); }); };
+  // the total counts up
+  const t0 = performance.now(), tick = () => {
+    const f = $('finTotal'); if (!f || !finish) return;
+    const k = Math.min(1, (performance.now() - t0) / 900);
+    f.textContent = fmtInt(r.score * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  tick();
+}
+/** back to the mountain, from wherever the finish screen was left */
+function endFinish() {
+  clearTimeout(finishT);
+  summaryPark = null;
+  $('summary').hidden = true;
+  if (!finish) return;
+  finish = false; rider.frozen = paused;
+  document.body.classList.remove('finish');
+  if (state === 'ride') sound.music(false);
+}
+/** the rider in the lodge. side = in the left half, beside a page of numbers or a form; home = beside the lobby menu */
+function drawLodge(dt, view) {
+  L.t += dt;
+  lightSky(L.sun, LODGE_LIGHT); // the mountain shares this sky and sets it again when you go out
+  renderer.toneMappingExposure = 0.9;
+  const locker = view === 'locker', cam = L.camera, aspect = innerWidth / innerHeight, wide = innerWidth > 820 && aspect > 1;
+  L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * (locker ? 0.25 : 0.2) });
+  L.sk.update(dt);
+  L.sk.root.rotation.y = locker ? Math.sin(L.t * 0.2) * 0.08 : 0.12 + Math.sin(L.t * 0.2) * 0.05;
+  if (!L.lockCam) {
+    const sway = Math.sin(L.t * 0.07);
+    let shift = 0;
+    if (locker) { cam.position.set(sway * 0.25, 1.0, 6.6); cam.lookAt(0, 1.12, 0); }
+    else if (view === 'home') {
+      cam.position.set(sway * 0.12, 1.2, wide ? 4.05 : 6.6); cam.lookAt(0, wide ? 1.03 : 0.75, 0);
+      // on a narrower screen the menu needs more of the width, so the rider moves over to the right
+      if (wide) shift = -clamp((1.78 - aspect) * 0.2, 0, 0.07);
+    } else {
+      cam.position.set(sway * 0.12, 1.25, wide ? 3.6 : 5.2); cam.lookAt(0, wide ? 1.12 : 0.7, 0);
+      if (wide) shift = 0.25;
+    }
+    if (shift) cam.setViewOffset(innerWidth, innerHeight, innerWidth * shift, 0, innerWidth, innerHeight); else if (cam.view && cam.view.enabled) cam.clearViewOffset();
+  }
+  L.snow.update(dt, cam.position);
+  renderer.render(L.scene, cam);
 }
 let summaryPark = null;
 function liftOf(p) { return lifts.find(l => l.park === p); }
 function rideLiftFromEnd(p, skip) {
-  $('summary').hidden = true;
+  if (!p || summaryPark !== p) return; // pressed twice
   summaryPark = null;
   const L2 = liftOf(p);
   fadeThen(() => {
+    endFinish();
     if (skip) { spawnAt(p); challengeEvent({ type: 'lift' }); }
     else { rider.pos.set(L2.trackX, height(L2.trackX, L2.zBottom), L2.zBottom); startLift(L2); }
     placeChase(true);
@@ -1150,6 +1427,7 @@ function rideLiftFromEnd(p, skip) {
 }
 function startLift(L2) {
   bankCombo();
+  clearTimeout(finishT); summaryPark = null; // took the lift before the finish screen came up
   rider.startLift(L2);
   $('liftui').hidden = false;
   $('liftui').querySelector('.mk').textContent = `${L2.park.name} drag lift`;
@@ -1202,7 +1480,7 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) chaseYaw = yaw;
   else chaseYaw += wrapPi(yaw - chaseYaw) * (1 - Math.exp(-(rider.state === 'air' ? 2.2 : 4) * dt));
   // close behind the rider so they fill a good part of the screen (Settings > Camera scales it)
-  const dist = 2.9 * S.cam + Math.min(1.2, sp * 0.03), hgt = 1.25 * S.cam + Math.min(0.5, sp * 0.012);
+  const dist = 3.5 * S.cam + Math.min(1.4, sp * 0.035), hgt = 1.95 * S.cam + Math.min(0.6, sp * 0.015);
   _cv.set(rider.pos.x - Math.sin(chaseYaw) * dist, rider.pos.y + hgt, rider.pos.z - Math.cos(chaseYaw) * dist);
   // on the lift, sit off to the park side so the towers don't sweep through the view
   if (rider.state === 'lift' && rider.lift) { _cv.x -= rider.lift.L.side * 3.2; _cv.y += 0.8; }
@@ -1211,8 +1489,11 @@ function placeChase(snap = false, dt = 0.016) {
   if (snap) W.camera.position.copy(_cv); else W.camera.position.lerp(_cv, 1 - Math.exp(-7 * dt));
   const cg = height(W.camera.position.x, W.camera.position.z) + 0.8;
   if (W.camera.position.y < cg) W.camera.position.y = cg;
-  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 0.9, rider.pos.z + Math.cos(chaseYaw) * 1.7);
+  _ct.set(rider.pos.x + Math.sin(chaseYaw) * 1.7, rider.pos.y + 1.25, rider.pos.z + Math.cos(chaseYaw) * 1.7);
   W.camera.lookAt(_ct);
+  // lean a little with the rider in a carved turn
+  camRoll = damp(camRoll, rider.state === 'ground' ? rider.edge * Math.min(1, sp / 12) * 0.07 : 0, 5, dt || 0.016);
+  W.camera.rotateZ(-camRoll);
   const fov = 56 + Math.min(10, sp * 0.35);
   W.camera.fov = damp(W.camera.fov, fov, 3, dt || 0.016);
   W.camera.updateProjectionMatrix();
@@ -1221,18 +1502,21 @@ function placeChase(snap = false, dt = 0.016) {
 function ride(dt) {
   const inp = input.read();
   // keys
+  if (signing) input.clearHits(); // the form over the finish screen has the keyboard
   if (input.hit('Escape') || input.hit('KeyP')) { togglePause(); return; }
   if (input.hit('KeyR')) respawn();
-  if (input.hit('KeyM')) toggleBigMap();
+  if (input.hit('KeyM') && !finish) toggleBigMap();
   if (input.hit('KeyF')) { if (rider.state === 'lift') skipLift(); else if (summaryPark) rideLiftFromEnd(summaryPark, true); }
   const near = rider.state === 'ground' && rider.speed < 6 ? nearLift() : null;
-  if (input.hit('KeyE')) {
-    if (near) startLift(near);
-    else if (summaryPark) rideLiftFromEnd(summaryPark, false);
-  }
+  let use = input.hit('KeyE');
+  if (use && finish) { rideLiftFromEnd(summaryPark, false); use = false; }
+  else if (use && near) { startLift(near); use = false; }
+  else if (use && summaryPark) { rideLiftFromEnd(summaryPark, false); use = false; }
   input.hit('Space');
   input.hit('KeyK');
+  const gx = rider.pos.x, gz = rider.pos.z;
   rider.update(dt, inp);
+  if (rider.state === 'ground' || rider.state === 'air') passGates(gx, gz);
   // pose and place the model
   const P = rider.poseFor(inp);
   me.pose(P);
@@ -1271,7 +1555,7 @@ function ride(dt) {
   if (near && rider.state === 'ground') { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Ride the ${esc(near.park.name)} drag lift`; pr.onclick = () => startLift(near); }
   else if (inTownNow) { pr.hidden = false; pr.innerHTML = `<span class="key">E</span> Take your skis off and walk around town`; pr.onclick = () => walkIntoTown(); }
   else pr.hidden = true;
-  if (inTownNow && input.hit('KeyE')) walkIntoTown();
+  if (inTownNow && use) walkIntoTown();
   if (rider.state === 'lift') {
     const L2 = rider.lift.L;
     const left = Math.max(0, (L2.len - rider.lift.u) / L2.speed);
@@ -1280,7 +1564,7 @@ function ride(dt) {
   }
   updateLiftBar();
   // sound
-  sound.ride({ speed: sp, ground: rider.state === 'ground', edge: Math.abs(rider.edge), skid: rider.skid, air: rider.state === 'air', grind: rider.state === 'grind', lift: rider.state === 'lift' });
+  if (!finish) sound.ride({ speed: sp, ground: rider.state === 'ground', edge: Math.abs(rider.edge), skid: rider.skid, air: rider.state === 'air', grind: rider.state === 'grind', lift: rider.state === 'lift' });
   placeChase(false, dt);
   lights.follow(rider.pos);
   sendState(dt);
@@ -1319,7 +1603,7 @@ function togglePause() {
   $('pRespawn').hidden = state === 'town';
   $('pTown').hidden = state === 'town';
   $('pResume').querySelector('span').textContent = state === 'town' ? 'Back to town' : 'Keep riding';
-  rider.frozen = paused;
+  rider.frozen = paused || finish;
   input.enabled = !paused;
   if (paused) sound.quiet();
 }
@@ -1334,9 +1618,11 @@ $('pTown').onclick = () => { togglePause(); rider.frozen = false; bankCombo(); e
 $('townCard').onclick = () => { sound.click(); enterTown(); };
 $('townBack').onclick = () => { sound.click(); enterTown(townReturn); };
 addEventListener('keydown', e => {
-  if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused && $('modal').hidden) togglePause();
-  else if (e.code === 'Escape' && !$('modal').hidden) closeModal();
-  else if (e.code === 'Enter' && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && document.activeElement.tagName !== 'INPUT') showParks();
+  // hit() uses the key up here, so the next frame doesn't act on the same press again
+  if (e.code === 'Escape' && signing) { input.hit('Escape'); $('siX').click(); }
+  else if (e.code === 'Escape' && !$('modal').hidden) { input.hit('Escape'); closeModal(); }
+  else if (e.code === 'Escape' && (state === 'ride' || state === 'town') && paused) { input.hit('Escape'); togglePause(); }
+  else if (e.code === 'Enter' && !signing && state === 'menu' && tab === 'home' && $('modal').hidden && $('drawer').hidden && !document.activeElement.closest('button, a, input')) showParks();
 });
 
 // ------------------------------------------------------------------ town: walk about, the bar, pool, the shop
@@ -1374,6 +1660,7 @@ function enterTown(at = null) {
   fadeThen(() => {
     leaveTownMode();
     place = 'street';
+    endFinish();
     walker.spawn(p.x, height(p.x, p.z), p.z, p.heading ?? Math.PI / 2);
     me.root.visible = true;
     me.setLook(career.look());
@@ -1381,7 +1668,7 @@ function enterTown(at = null) {
     townCam(true);
     state = 'town'; leaveMap();
     paused = false;
-    W.scene.fog.density = 0.00017;
+    W.scene.fog.density = 0.0003;
     input.enabled = true;
     input.clearHits();
     $('menu').hidden = true; $('parks').hidden = true; $('hud').hidden = false; $('summary').hidden = true; $('liftui').hidden = true; $('pause').hidden = true;
@@ -1766,8 +2053,7 @@ function dynRes(dt) {
   else if (fps > 58) next = Math.min(PR.max, PR.cur + 0.05);
   if (Math.abs(next - PR.cur) > 0.01) { PR.cur = next; renderer.setPixelRatio(PR.cur); renderer.setSize(innerWidth, innerHeight, false); }
 }
-window.__fonn = { get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
-let homeBg = false;
+window.__fonn = { board, sound, openSignIn, openBoard, get life() { return life; }, get tracks() { return tracks; }, centerX, toggleBigMap, get state() { return state; }, get lobby() { return L; }, get W() { return W; }, get rider() { return rider; }, get party() { return party; }, career, account, remotes, PARKS, goRide, showParks, showMenu, startLift, skipLift, get session() { return session; }, input, height, get fps() { return fpsN; }, get pr() { return { ...PR, dyn: { ...DYN } }; }, get quality() { return quality; }, get atmos() { return atmos; }, renderer, prof: PROF, enterTown, enterBar, exitBar, walker, get place() { return place; }, get town() { return town; }, get bar() { return bar; }, pool, get chess() { return chess; }, openChess, get persons() { return life && life.persons; }, get forest() { return forest; }, get terrain() { return terrain; }, get backdrop() { return backdrop; } };
 const _chessC = new THREE.Vector3(385, 0, 2078);
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1776,20 +2062,7 @@ function loop(now) {
   fpsT += dt; if (fpsT > 1) { fpsN = Math.round(fpsN * 0 + 1 / dt); fpsT = 0; }
   if (state === 'loading') return;
   dynRes(dt);
-  const hb = state === 'menu' && tab === 'home';
-  if (hb !== homeBg) { homeBg = hb; document.body.classList.toggle('homebg', hb); }
-  if (state === 'menu') {
-    if (homeBg) return; // the key art is a picture: no need to draw the lodge behind it
-    L.t += dt;
-    L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });
-    L.sk.update(dt);
-    L.sk.root.rotation.y = Math.sin(L.t * 0.2) * 0.08;
-    if (!L.lockCam) L.camera.position.set(Math.sin(L.t * 0.07) * 0.25, 1.0, 6.6);
-    if (!L.lockCam) L.camera.lookAt(0, 1.12, 0);
-    L.snow.update(dt, L.camera.position);
-    renderer.render(L.scene, L.camera);
-    return;
-  }
+  if (state === 'menu') { drawLodge(dt, signing ? 'side' : tab === 'home' ? 'home' : 'locker'); return; }
   for (const l of lifts) l.update(dt);
   if (life && !(state === 'town' && place === 'bar')) life.update(dt, state === 'town' ? walker.pos : rider && rider.pos, W.camera.position);
   if (chess && (state === 'town' ? place === 'street' : state === 'ride') && Math.hypot(W.camera.position.x - _chessC.x, W.camera.position.z - _chessC.z) < 220) chess.update(dt, W.camera.position);
@@ -1797,8 +2070,8 @@ function loop(now) {
   const outside = state === 'parks' || state === 'ride' || (state === 'town' && place === 'street');
   if (atmos && outside) {
     atmos.update(W.camera.position, { mapView: state === 'parks' });
-    updateBackdrop(performance.now() / 1000, atmos.night);
-    const lk = 1 - 0.55 * atmos.night - 0.12 * (1 - atmos.day) * (1 - atmos.night);
+    if (gates) gates.update(performance.now() / 1000);
+    const lk = 1 - 0.7 * atmos.night - 0.45 * atmos.low - 0.12 * (1 - atmos.day) * (1 - atmos.night);
     tracks.setLight(lk); spray.mat.uniforms.tint.value = lk;
     if (fences) fences.lamps.color.set(0x8a8f96).lerp(new THREE.Color(0xfff1c8), atmos.night).multiplyScalar(1 + atmos.night * 1.5);
     wxT -= dt; if (wxT < 0) { wxT = 1; const el = $('hudWx'); if (el) el.textContent = atmos.label(); }
@@ -1807,7 +2080,6 @@ function loop(now) {
   if (cullT < 0 && terrain && outside) {
     cullT = 0.2;
     terrain.lod(W.camera.position);
-    if (forest) forest.update(W.camera);
     if (state === 'ride' || state === 'town') cullProps(W.camera.position); else for (const P of PROPS) P.o.visible = true;
   }
   if (town && atmos) town.update(atmos.night);
@@ -1837,7 +2109,7 @@ function loop(now) {
     const t2 = performance.now();
     if (window.__cam) { const [a, d, h, ly = 0.9] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + ly, q.z); } // screenshot tests
     if (window.__camAbs) { const c = window.__camAbs; W.camera.position.set(c[0], c[1], c[2]); W.camera.lookAt(c[3], c[4], c[5]); }
-    renderer.render(W.scene, W.camera);
+    if (finish) drawLodge(dt, 'side'); else renderer.render(W.scene, W.camera);
     const t3 = performance.now();
     PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;
   }

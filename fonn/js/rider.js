@@ -1,8 +1,8 @@
 // The local rider: carving physics on the exact mountain surface, pops, air rotation, grabs,
 // rail slides, landings and bails. Also turns what happened in the air into a trick name and points.
 import * as THREE from 'three';
-import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=14';
-import { clamp, lerp, damp, wrapPi } from './util.js?v=14';
+import { height, normalAt, BOUNDS, jumpAhead, pipeWall, centerX, fenceAt, houseAt } from './terrain.js?v=16';
+import { clamp, lerp, damp, wrapPi } from './util.js?v=16';
 
 const G = 9.81;
 /** seconds of holding jump to load the biggest pop; the meter stops there */
@@ -47,10 +47,11 @@ export function nameAir(t) {
   pts += half * 260 + half * half * 70;
   pts += flips * 850;
   if (flips && deg >= 360) pts *= 1.15;
-  if (t.grab && t.grabTime > 0.18) pts += 180 + 260 * Math.min(1.5, t.grabTime);
-  if (t.switch) pts *= 1.25;
-  if (t.sketchy) pts *= 0.5;
-  return { name, pts: Math.round(pts / 5) * 5, big: deg >= 720 || flips >= 1 };
+  let grab = t.grab && t.grabTime > 0.18 ? 180 + 260 * Math.min(1.5, t.grabTime) : 0; // the grab's share, for the run summary
+  pts += grab;
+  const k = (t.switch ? 1.25 : 1) * (t.sketchy ? 0.5 : 1);
+  pts = Math.round(pts * k / 5) * 5; grab = Math.min(pts, Math.round(grab * k / 5) * 5);
+  return { name, pts, grab, big: deg >= 720 || flips >= 1 };
 }
 
 /** what a slide is called: rails and boxes the usual way, chalet ridges their own */
