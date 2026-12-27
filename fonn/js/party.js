@@ -40,6 +40,7 @@ const clean = me => ({
   name: String(me.name || 'Rider').replace(/[<>]/g, '').trim().slice(0, 16) || 'Rider',
   equip: (me.equip && typeof me.equip === 'object') ? Object.fromEntries(Object.entries(me.equip).slice(0, 8).map(([k, v]) => [String(k).slice(0, 12), String(v).slice(0, 24)])) : {},
   skin: Math.max(0, Math.min(5, me.skin | 0)),
+  who: me.who ? 1 : 0,
   score: Math.max(0, Math.min(1e9, +me.score || 0)),
 });
 

@@ -4,10 +4,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PARKS } from './parks.js?v=14';
-import { floatGeometry } from './skier.js?v=14';
-import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T } from './terrain.js?v=14';
-import { rng, clamp, smooth, lerp } from './util.js?v=14';
+import { PARKS } from './parks.js?v=15';
+import { floatGeometry } from './skier.js?v=15';
+import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T } from './terrain.js?v=15';
+import { rng, clamp, smooth, lerp } from './util.js?v=15';
 
 export const SUN_DIR = new THREE.Vector3(0.5, 0.42, 0.76).normalize();
 
@@ -64,7 +64,7 @@ export function makeLights(scene, quality) {
 export const RING = { s: 1.3, x: 0, y: 330, z: 1024 };
 export const VOLCANO = { x: -2730, y: -40, z: 7784, s: 1.3, rot: 20 * Math.PI / 180 };
 export const ROCKS = []; // { x, z, r2 }: the forest keeps clear of the crags
-const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=14`).catch(e => { console.warn(n, e); return null; });
+const glb = n => new GLTFLoader().loadAsync(`models/${n}.glb?v=15`).catch(e => { console.warn(n, e); return null; });
 export const backdropReady = Promise.all([glb('peaks'), glb('volcano'), glb('basalt')]);
 
 function farMaterial(m, { env = 0.35, rough = 0.9 } = {}) {
@@ -353,8 +353,8 @@ export function liftLineX(p) { return p.cx + p.lift + (p.lift > 0 ? p.offMax : p
 // with a bark strip along the bottom for the trunk. Far away the light procedural cones stay (same outline).
 const NEAR = { geos: null, mat: null };
 export const treesReady = Promise.all([
-  new GLTFLoader().loadAsync('models/trees.glb?v=14'),
-  new THREE.TextureLoader().loadAsync('tex/branches.png?v=14'),
+  new GLTFLoader().loadAsync('models/trees.glb?v=15'),
+  new THREE.TextureLoader().loadAsync('tex/branches.png?v=15'),
 ]).then(([gl, tex]) => {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false; // glTF UVs start at the top of the image
   gl.scene.updateMatrixWorld(true);
@@ -497,7 +497,7 @@ export function photoTexture(url, { size = 512, tint = null, srgb = true, repeat
   return t;
 }
 export function woodTexture(base = '#5a3b28') {
-  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=14', { tint: base });
+  if (typeof document !== 'undefined') return photoTexture('tex/wood.jpg?v=15', { tint: base });
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   g.fillStyle = base; g.fillRect(0, 0, 128, 128);
@@ -612,7 +612,7 @@ export function chaletGeometry(w, d, hWall, floors = 2) {
 
 export function chaletMaterials() {
   return [
-    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=14', { srgb: false }), roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ map: woodTexture(), normalMap: photoTexture('tex/wood_n.jpg?v=15', { srgb: false }), roughness: 0.85 }),
     new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.8 }),
     new THREE.MeshStandardMaterial({ color: 0x2a2015, emissive: 0xffa24a, emissiveIntensity: 0.9, roughness: 0.3 }),
   ];
@@ -629,7 +629,7 @@ let SWISS = null;
 export function swissMats() {
   if (SWISS) return SWISS;
   SWISS = {
-    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=14'), normalMap: photoTexture('tex/wood_n.jpg?v=14', { srgb: false }), vertexColors: true, roughness: 0.86 }),
+    timber: new THREE.MeshStandardMaterial({ map: photoTexture('tex/wood.jpg?v=15'), normalMap: photoTexture('tex/wood_n.jpg?v=15', { srgb: false }), vertexColors: true, roughness: 0.86 }),
     paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
     snow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x141a22, emissive: 0xffa24a, emissiveIntensity: 0.03, roughness: 0.08, metalness: 0.3 }),

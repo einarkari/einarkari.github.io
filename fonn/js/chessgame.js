@@ -5,10 +5,10 @@
 // person across the table think, look up at you and play their move with their hand.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Chess, bestMove } from './chess.js?v=14';
-import { height } from './terrain.js?v=14';
-import { Batch, photoTexture } from './world.js?v=14';
-import { STREET } from './town.js?v=14';
+import { Chess, bestMove } from './chess.js?v=15';
+import { height } from './terrain.js?v=15';
+import { Batch, photoTexture } from './world.js?v=15';
+import { STREET } from './town.js?v=15';
 
 export const SQ = 0.05;                 // a square is 5 cm: a tournament-size board
 const TOP = 0.72;                       // table top height
@@ -104,7 +104,7 @@ function boardTexture() {
     }
     t.needsUpdate = true;
   };
-  img.src = 'tex/wood.jpg?v=14';
+  img.src = 'tex/wood.jpg?v=15';
   return t;
 }
 
@@ -166,7 +166,7 @@ export function buildChessTables(scene) {
     for (let i = 0; i < uv.count; i++) if (nrm.getY(i) > 0.5) uv.setXY(i, (pos.getZ(i) - T.z + half) / (2 * half), (pos.getX(i) - T.x + half) / (2 * half));
     boards.push(bg);
   });
-  const wood = photoTexture('tex/wood.jpg?v=14', { size: 512 });
+  const wood = photoTexture('tex/wood.jpg?v=15', { size: 512 });
   const mats = {
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.7, color: 0x2a2c31 }),
     wood: new THREE.MeshStandardMaterial({ vertexColors: true, map: wood, roughness: 0.5 }),
@@ -210,7 +210,7 @@ const KINDS = ['p', 'n', 'b', 'r', 'q', 'k'];
 class PieceSets {
   constructor(scene) {
     const geos = pieceGeos();
-    const wood = photoTexture('tex/wood.jpg?v=14', { size: 512 });
+    const wood = photoTexture('tex/wood.jpg?v=15', { size: 512 });
     this.mat = new THREE.MeshPhysicalMaterial({ map: grainTexture(), roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15, color: 0xffffff });
     this.max = 32 * TABLES.length;
     this.meshes = {};

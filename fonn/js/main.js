@@ -1,24 +1,24 @@
 // Fönn: boot and loading, the lodge (menus, shop, locker), the park map, riding, lifts, scoring and parties.
 import * as THREE from 'three';
-import { PARKS, SUMMIT } from './parks.js?v=14';
-import { Atmos } from './atmos.js?v=14';
-import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=14';
-import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=14';
-import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady } from './skier.js?v=14';
-import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=14';
-import { Life } from './life.js?v=14';
-import { PoolGame } from './pool.js?v=14';
-import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=14';
-import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=14';
-import { Rider } from './rider.js?v=14';
-import { Tracks, Spray, Snowfall } from './fx.js?v=14';
-import { Input } from './input.js?v=14';
-import { Sound } from './audio.js?v=14';
-import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=14';
-import { Account, cleanName } from './account.js?v=14';
-import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=14';
-import { Thumbs } from './thumbs.js?v=14';
-import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=14';
+import { PARKS, SUMMIT } from './parks.js?v=15';
+import { Atmos } from './atmos.js?v=15';
+import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=15';
+import { treesReady, backdropReady, buildBackdrop, updateBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=15';
+import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=15';
+import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=15';
+import { Life } from './life.js?v=15';
+import { PoolGame } from './pool.js?v=15';
+import { ChessTown, TABLES as CHESS_TABLES } from './chessgame.js?v=15';
+import { loadPeople, Person, PEOPLE, townsName, townsLevel } from './people.js?v=15';
+import { Rider } from './rider.js?v=15';
+import { Tracks, Spray, Snowfall } from './fx.js?v=15';
+import { Input } from './input.js?v=15';
+import { Sound } from './audio.js?v=15';
+import { Career, ITEMS, ITEM, LOOKS, SLOTS, SKIN_TONES, todaysShop, todaysChallenges } from './career.js?v=15';
+import { Account, cleanName } from './account.js?v=15';
+import { Party, PartyError, MAX_PLAYERS, PARTY_COLORS, normCode } from './party.js?v=15';
+import { Thumbs } from './thumbs.js?v=15';
+import { clamp, lerp, damp, fmtInt, wrapPi, rng, fbm, ridged } from './util.js?v=15';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -314,7 +314,7 @@ async function buildMountain() {
   chess = new ChessTown({ scene: sc, camera: W.camera, renderer, sound, me, quality });
   town.obstacles.push(...chess.obstacles);
   town.spots.push(...chess.spots);
-  loadPeople('?v=14').then(tpls => {
+  loadPeople('?v=15').then(tpls => {
     if (!tpls.length) return;
     life.usePeople(tpls, Person, sc, { shadows: quality !== 'low', name: townsName, level: townsLevel });
     for (const T of chess.tables) if (T.resident >= 0) {
@@ -346,7 +346,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await Promise.all([texturesReady, kitReady, treesReady, backdropReady]);
+  await Promise.all([texturesReady, lookReady(career.look()), treesReady, backdropReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -440,7 +440,7 @@ function renderLocker() {
   for (const b of $('owned').children) {
     const it = ITEM[b.dataset.id];
     const look = career.look({ ...career.data.equip, [it.slot]: it.id });
-    thumbs.get('w-' + it.id + '-' + career.data.skin + '-' + JSON.stringify(career.data.equip), look, it.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    thumbs.get('w-' + it.id + '-' + (career.data.who ? 'w' : 'm') + career.data.skin + '-' + JSON.stringify(career.data.equip), look, it.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
     b.onclick = () => {
       sound.click();
       if (!career.owns(it.id)) { openBuy({ kind: 'item', item: it }); return; }
@@ -451,6 +451,12 @@ function renderLocker() {
       party.updateMe(meInfo());
       renderLocker();
     };
+  }
+  $('who').innerHTML = ['Man', 'Woman'].map((n, i) => `<button class="${(career.data.who ? 1 : 0) === i ? 'on' : ''}" data-i="${i}"><img alt=""><span>${n}</span></button>`).join('');
+  for (const b of $('who').children) {
+    const i = +b.dataset.i, look = career.look(undefined, undefined, i);
+    thumbs.get('f-' + i + career.data.skin + '-' + JSON.stringify(career.data.equip), look, 'face').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    b.onclick = () => { sound.click(); career.data.who = i; career.save(); L.sk.setLook(career.look()); me && me.setLook(career.look()); party.updateMe(meInfo()); renderLocker(); };
   }
   $('skins').innerHTML = SKIN_TONES.map((c, i) => `<button style="background:${c}" class="${career.data.skin === i ? 'on' : ''}" data-i="${i}" aria-label="Skin tone ${i + 1}"></button>`).join('');
   for (const b of $('skins').children) b.onclick = () => { career.data.skin = +b.dataset.i; career.save(); L.sk.setLook(career.look()); me && me.setLook(career.look()); party.updateMe(meInfo()); renderLocker(); };
@@ -477,7 +483,7 @@ function renderShop() {
   for (const b of document.querySelectorAll('#shopScroll .item')) {
     const o = b.dataset.k === 'look' ? { kind: 'look', look: LOOKS.find(l => l.id === b.dataset.id) } : { kind: 'item', item: ITEM[b.dataset.id] };
     const look = lookFor(o);
-    thumbs.get('s-' + b.dataset.id + '-' + career.data.skin, look, o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
+    thumbs.get('s-' + b.dataset.id + '-' + (career.data.who ? 'w' : 'm') + career.data.skin, look, o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const img = b.querySelector('img'); if (img) img.src = u; });
     b.onclick = () => { sound.click(); openBuy(o); };
   }
   const tick = () => {
@@ -508,7 +514,7 @@ function openBuy(o) {
     ${owned ? '<button class="cta sm" id="buyWear"><span>Wear it</span><span class="arr">↗</span></button>' :
     `<button class="cta sm" id="buyGo" ${can ? '' : 'disabled'}><span>${can ? 'Buy and wear' : 'Need ' + fmtInt(price - career.data.coins) + ' more'}</span><span class="coin" style="font-family:var(--body);font-size:18px">${fmtInt(price)}</span></button>`}
     <button class="btn" id="buyClose">Close</button>`);
-  thumbs.get('b-' + (o.kind === 'look' ? o.look.id : o.item.id) + '-' + career.data.skin, lookFor(o), o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const i = $('buyImg'); if (i) i.src = u; });
+  thumbs.get('b-' + (o.kind === 'look' ? o.look.id : o.item.id) + '-' + (career.data.who ? 'w' : 'm') + career.data.skin, lookFor(o), o.kind === 'item' && o.item.slot === 'skis' ? 'skis' : 'body').then(u => { const i = $('buyImg'); if (i) i.src = u; });
   const wear = () => { for (const id of ids) career.equip(id); L.sk.setLook(career.look()); me && me.setLook(career.look()); rider && (rider.stats = career.skiStats(), rider.board = career.look().skis.kind === 'board'); party.updateMe(meInfo()); };
   if ($('buyGo')) $('buyGo').onclick = () => { if (career.buy(ids, price)) { sound.coins(); wear(); closeModal(); toast(`${name} is yours`); if (tab === 'shop') renderShop(); else if (tab === 'locker') renderLocker(); } };
   if ($('buyWear')) $('buyWear').onclick = () => { wear(); closeModal(); toast(`Wearing ${name}`); if (tab === 'locker') renderLocker(); };
@@ -612,7 +618,7 @@ function openSignIn(after) {
 // ------------------------------------------------------------------ party
 let pendingJoin = '';
 const remotes = new Map();
-function meInfo() { return { name: account.name, equip: career.data.equip, skin: career.data.skin, score: session.score }; }
+function meInfo() { return { name: account.name, equip: career.data.equip, skin: career.data.skin, who: career.data.who ? 1 : 0, score: session.score }; }
 
 function openParty() {
   if (!account.signedIn) { openSignIn(() => openParty()); return; }
@@ -712,10 +718,10 @@ function syncRemotes() {
   for (const p of party.players) {
     if (p.id === party.myId) continue;
     let r = remotes.get(p.id);
-    const key = JSON.stringify(p.equip) + p.skin + p.name + p.color;
+    const key = JSON.stringify(p.equip) + p.skin + (p.who | 0) + p.name + p.color;
     if (r && r.key === key) continue;
     if (!r) {
-      const sk = new Skier(career.look(p.equip || {}, p.skin));
+      const sk = new Skier(career.look(p.equip || {}, p.skin, p.who | 0));
       sk.setEnv(W.env);
       sk.root.visible = false;
       sk.root.userData.keep = true;
@@ -731,7 +737,7 @@ function syncRemotes() {
     r.sk.root.add(r.tag);
   }
 }
-function sk_setLook(r, p) { r.sk.setLook(career.look(p.equip || {}, p.skin)); }
+function sk_setLook(r, p) { r.sk.setLook(career.look(p.equip || {}, p.skin, p.who | 0)); }
 function dropRemote(id) { const r = remotes.get(id); if (!r) return; W.scene.remove(r.sk.root); remotes.delete(id); renderRoster(); }
 function clearRemotes() { for (const id of [...remotes.keys()]) dropRemote(id); }
 
@@ -1005,7 +1011,7 @@ function yardSale() {
 function clearYard() {
   for (const y of yard) W.scene.remove(y.m);
   yard.length = 0;
-  if (me) { me.parts.skiL.visible = true; me.parts.skiR.visible = true; }
+  if (me) { me.parts.skiL.visible = me.parts.skiR.visible = !me.isBoard; }
 }
 const _yq = new THREE.Quaternion(), _yn = new THREE.Vector3(), _ym = new THREE.Matrix4(), _yf = new THREE.Vector3(), _yl = new THREE.Vector3();
 function updateYardSale(dt) {
