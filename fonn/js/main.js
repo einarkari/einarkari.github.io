@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PARKS, SUMMIT } from './parks.js?v=16';
 import { Atmos } from './atmos.js?v=16';
 import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
-import { treesReady, backdropReady, cardsReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
+import { treesReady, backdropReady, cardsReady, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
 import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
 import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
 import { Gates } from './gates.js?v=16';
@@ -60,7 +60,7 @@ renderer.shadowMap.enabled = QUALITY[quality].shadow;
 renderer.shadowMap.type = QUALITY[quality].soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const W = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 14000) };
-const L = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 3000) };
+const L = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 20000) };
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight, false);
   for (const c of [W.camera, L.camera]) { c.aspect = innerWidth / innerHeight; c.updateProjectionMatrix(); }
@@ -105,15 +105,19 @@ function progress(p, label) {
 const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
 // ------------------------------------------------------------------ the lodge (menu backdrop)
+const LODGE_LIGHT = { low: 0.4, over: 0, night: 0, haze: 0.05 };
 function buildLodge() {
   const sc = L.scene;
-  const sun = new THREE.Vector3(-0.55, 0.06, -0.84).normalize();
-  const { env } = makeSky(sc, renderer, { sunDir: sun, turbidity: 7, rayleigh: 3.2, mie: 0.006, fog: 0xb3aed6, fogDensity: 0.0042 });
+  const sun = new THREE.Vector3(0.84, 0.3, 0.45).normalize();
+  L.sun = sun;
+  const { env } = makeSky(sc, renderer, { photo: true, sunDir: sun, fog: 0xc9cfe6, fogDensity: 0.0014 });
+  const range = makeSkyline(sc); // the big range stands behind the rider here
+  range.rotation.y = Math.PI + 0.12; placeSkyline(range, { x: 0, y: 0, z: 0 });
   L.env = env;
-  sc.environmentIntensity = 0.7;
-  sc.add(new THREE.HemisphereLight(0xb9b2ff, 0xf3e9ef, 0.9));
-  const key = new THREE.DirectionalLight(0xffd2b5, 1.6);
-  key.position.copy(sun).multiplyScalar(40).add(new THREE.Vector3(10, 18, 0));
+  sc.environmentIntensity = 0.4;
+  sc.add(new THREE.HemisphereLight(0xb7c4f2, 0xe6e4f0, 0.9));
+  const key = new THREE.DirectionalLight(0xffd6b0, 3.6);
+  key.position.copy(sun).multiplyScalar(40);
   key.castShadow = renderer.shadowMap.enabled;
   key.shadow.mapSize.set(1024, 1024);
   Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 100 });
@@ -178,20 +182,6 @@ function buildLodge() {
     cable.push(new THREE.Vector3(x - 1.3, y + 6.1, z));
   }
   sc.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cable), 60, 0.02, 4), blue));
-  // far mountains
-  const mg = new THREE.PlaneGeometry(3000, 1400, 150, 70);
-  mg.rotateX(-Math.PI / 2);
-  const mp = mg.attributes.position;
-  for (let i = 0; i < mp.count; i++) {
-    const x = mp.getX(i), z = mp.getZ(i);
-    const d = clamp((-z + 100) / 700, 0, 1);
-    mp.setY(i, d * (180 + 320 * ridged(x / 260, z / 260, 5)) - 20);
-  }
-  mg.computeVertexNormals();
-  mg.setAttribute('groom', new THREE.BufferAttribute(new Float32Array(mp.count), 1));
-  const mtn = new THREE.Mesh(mg, makeSnowMaterial());
-  mtn.position.z = -1100;
-  sc.add(mtn);
   L.snow = new Snowfall(sc, 900, 30);
   L.snow.mat.size = 0.05;
   // the rider, front and centre
@@ -350,7 +340,7 @@ async function boot() {
   if (account.user && account.user.cloud) { try { const d = await account.loadSave(); if (d) career.adopt(d); } catch (e) { /* offline */ } }
   progress(0.05, 'Opening the lodge…');
   await frame();
-  await Promise.all([texturesReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
+  await Promise.all([texturesReady, skylineReady, lookReady(career.look()), treesReady, cardsReady, backdropReady]);
   buildLodge();
   await buildMountain();
   clearInterval(tipTimer);
@@ -913,6 +903,11 @@ function aerialCamera(dt) {
         if (a.y - b.h - 6 > top + a.h) a.y = b.y - b.h - 6; else b.y = a.y + b.h + 6;
       }
     }
+  }
+  // no room above or below: stand them side by side
+  for (let i = 0; i < L.length; i++) for (let j = 0; j < i; j++) {
+    const a = L[i].x < L[j].x ? L[i] : L[j], b = a === L[i] ? L[j] : L[i], gap = (a.w + b.w) / 2 + 6 - (b.x - a.x);
+    if (gap > 0 && Math.abs(a.y - b.y) < a.h + 4) { a.x -= gap / 2; b.x += gap / 2; }
   }
   for (const l of L) {
     l.el.style.left = l.x + 'px';
@@ -1814,6 +1809,7 @@ function loop(now) {
   if (state === 'menu') {
     if (homeBg) return; // the key art is a picture: no need to draw the lodge behind it
     L.t += dt;
+    lightSky(L.sun, LODGE_LIGHT); // the mountain shares this sky and sets it again when you go out
     L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.25 });
     L.sk.update(dt);
     L.sk.root.rotation.y = Math.sin(L.t * 0.2) * 0.08;

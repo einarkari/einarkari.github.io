@@ -188,7 +188,7 @@ export function buildTown(scene, grid) {
   for (let i = 0; i < sp.count; i++) {
     const X = sp.getX(i) + (STREET.x0 + STREET.x1) / 2, Z = sp.getZ(i) + STREET.z;
     sp.setXYZ(i, X, height(X, Z) + 0.04, Z);
-    suv.setXY(i, X / 14, (Z - STREET.z) / wz + 0.5);
+    suv.setXY(i, X / 9, (Z - STREET.z) / 10 + 0.5);
   }
   street.computeVertexNormals();
   B.add('street', street, null);
@@ -242,7 +242,7 @@ export function buildTown(scene, grid) {
     bank: new THREE.MeshStandardMaterial({ vertexColors: true, map: photoTexture('tex/powder.jpg?v=16', { size: 512 }), normalMap: photoTexture('tex/powder_n.jpg?v=16', { srgb: false }), normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.95 }),
     logs: new THREE.MeshStandardMaterial({ vertexColors: true, map: photoTexture('tex/bark.jpg?v=16', { size: 512 }), roughness: 0.9 }),
     ice: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.72, depthWrite: false }),
-    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=16', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=16', { srgb: false }), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
+    street: new THREE.MeshStandardMaterial({ map: photoTexture('tex/street.jpg?v=16', { size: 1024 }), normalMap: photoTexture('tex/street_n.jpg?v=16', { srgb: false }), normalScale: new THREE.Vector2(0.3, 0.3), color: new THREE.Color(1.16, 1.2, 1.28), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }),
   };
   mats.sign.emissiveMap = mats.sign.map;
   mats.street.userData.noShadow = true;

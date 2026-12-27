@@ -385,7 +385,7 @@ export function makeSnowMaterial(opts = {}) {
           rockC = mix(rockC, snow * 0.92, caught * 0.6);
           // the groomed piste: photographed corduroy whose ridges follow the run's bends, in 5.6 m wide groomer passes
           // with a soft seam between them. Off the piste: wind-worn powder.
-          gPiste = smoothstep(0.9, 0.97, vGroom + (fvn(vWPos.xz * 0.7) - 0.5) * 0.05);
+          gPiste = smoothstep(0.9, 0.97, vGroom + (fvn(vWPos.xz * 0.7) - 0.5) * 0.05) * (1.0 - 0.85 * smoothstep(0.12, 0.3, slope));
           float sWild = dot(texture2D(powderTex, mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz / 5.0).rgb, vec3(0.333)) / SNOW_MEAN;
           snow *= mix(1.0, sWild, 0.3 * (1.0 - gPiste) * (1.0 - smoothstep(30.0, 200.0, dist0)));
           if (gPiste > 0.01) {

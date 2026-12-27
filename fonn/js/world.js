@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PARKS } from './parks.js?v=16';
 import { floatGeometry } from './skier.js?v=16';
 import { makePhotoSky, lightSky, skylineReady, makeSkyline, placeSkyline, skyHorizon } from './skyline.js?v=16';
+export { lightSky, skylineReady, makeSkyline, placeSkyline };
 import { height, natural, profile, kickerHeight, parkAt, allRails, makeSnowMaterial, AREA, centerX, FENCE, fenceSpan, ROOF_T, SHADE, MIST_GLSL, outerY } from './terrain.js?v=16';
 import { rng, clamp, smooth, lerp } from './util.js?v=16';
 
@@ -369,7 +370,7 @@ function cardMeshes(scene, list, quality, near) {
   const head = 'attribute vec4 aT;\nattribute vec3 aV;\nuniform float uNear;\nuniform vec3 uSunDir;\nvarying float vTy;\nvarying float vTint;\nvarying vec3 vCp;\n';
   const uvs = '#include <uv_vertex>\nvMapUv = vec2((0.5 + (uv.x - 0.5) * sign(aV.y) + aV.x) / 4.0, uv.y); vTy = uv.y; vTint = aV.z;';
   const aaAlpha = quality !== 'low';
-  const mat = new THREE.MeshLambertMaterial({ map: CARDS.tex, alphaTest: 0.42, alphaToCoverage: aaAlpha });
+  const mat = new THREE.MeshLambertMaterial({ map: CARDS.tex, alphaTest: 0.42, alphaToCoverage: aaAlpha, shadowSide: THREE.DoubleSide });
   // small mips thin a cut-out tree to nothing; firm the alpha up with distance to keep its bulk
   const alpha = `#include <map_fragment>
       { vec2 dx = dFdx(vMapUv) * vec2(2048.0, 1024.0), dy = dFdy(vMapUv) * vec2(2048.0, 1024.0);
@@ -484,6 +485,16 @@ export function buildForest(scene, quality, grid) {
     if (r() < alt * 0.96 || clumpAt(x, z) < -0.3 + alt * 0.5 || !free(x, z)) continue;
     plant(x, z, y, (0.6 + r() * r() * 0.95) * (1 - 0.35 * alt), true);
     n++;
+  }
+  // the village stands among trees: a few in every garden, and small groves on the open ground between
+  for (const h of VILLAGE) for (let i = 0; i < 6; i++) {
+    const a = r() * 6.28, d = 10.5 + r() * 11, x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d;
+    if (villageGarden(x, z)) plant(x, z, height(x, z), 0.75 + r() * 0.7, true);
+  }
+  for (let i = 0, k = 0; k < count * 0.05 && i < count; i++) {
+    const x = lerp(-440, 640, r()), z = lerp(1945, 2290, r());
+    if (clumpAt(x * 1.5, z * 1.5) < 0.35 || !villageGarden(x, z)) continue;
+    plant(x, z, height(x, z), 0.7 + r() * r(), true); k++;
   }
   paintShade(cards, quality);
   // the forest goes on past the edge of the resort, down the valley and up its sides
@@ -829,22 +840,36 @@ export function swissChalet(B, o) {
   }
 }
 
-export function buildVillage(scene, grid) {
-  const r = rng(99);
-  // every chalet merged into one mesh per material: four draw calls for the whole village
-  const B = new Batch();
-  const kinds = [[9, 8, 5.9, 2], [12, 10, 8.6, 2], [7.5, 7, 3.6, 0], [10, 13, 5.9, 1]]; // w, d, eaves, balconies
+const KINDS = [[9, 8, 5.9, 2], [12, 10, 8.6, 2], [7.5, 7, 3.6, 0], [10, 13, 5.9, 1]]; // w, d, eaves, balconies
+/** where the chalets of the village stand (the main street has its own, town.js) */
+const VILLAGE = (() => {
+  const r = rng(99), out = [];
   for (let i = 0; i < 46; i++) {
     const x = lerp(-420, 420, r()), z = lerp(1985, 2210, r());
     const gi = (r() * 4) | 0, ry = Math.round(r() * 3) * Math.PI / 2 + (r() - 0.5) * 0.2;
     if (Math.abs(x) < 40 && z < 2080) continue; // the plaza at the bottom of the runs
-    if (x > 120 && x < 560 && z > 2030 && z < 2145) continue; // the main street (town.js builds it)
+    if (x > 120 && x < 560 && z > 2030 && z < 2145) continue; // the main street
     if (PARKS.some(pk => Math.abs(x - liftLineX(pk)) < 14 && z < pk.z1 + 30)) continue;
     const pa = parkAt(x, z); if (pa && pa.w > 0.1) continue;
-    const [w, d, he, bal] = kinds[gi % kinds.length];
+    out.push({ x, z, ry, k: gi % KINDS.length, seed: i + 7 });
+  }
+  return out;
+})();
+/** open ground in the village where a tree can stand: off the runs and lifts, clear of houses, plaza and main street */
+function villageGarden(x, z) {
+  if (z < 1945 || (Math.abs(x) < 60 && z < 2095) || (x > 95 && x < 585 && z > 2015 && z < 2160)) return false;
+  if (PARKS.some(pk => (Math.abs(x - liftLineX(pk)) < 11 && z < pk.z1 + 32) || (Math.abs(x - centerX(pk, pk.z1)) < pk.hw + 12 && z < pk.z1 + 75 && z > pk.z0))) return false;
+  return !VILLAGE.some(h => (x - h.x) ** 2 + (z - h.z) ** 2 < 100);
+}
+
+export function buildVillage(scene, grid) {
+  // every chalet merged into one mesh per material: four draw calls for the whole village
+  const B = new Batch();
+  for (const { x, z, ry, k, seed } of VILLAGE) {
+    const [w, d, he, bal] = KINDS[k];
     const y = Math.min(natural(x - w / 2, z - d / 2), natural(x + w / 2, z - d / 2), natural(x - w / 2, z + d / 2), natural(x + w / 2, z + d / 2)) - 0.15;
     const cs = Math.cos(ry), sn = Math.sin(ry);
-    swissChalet(B, { x, y, z, ry, w, d, he, balconies: bal, plinth: he < 4 ? 0 : 2.5, sink: 2.4, seed: i + 7,
+    swissChalet(B, { x, y, z, ry, w, d, he, balconies: bal, plinth: he < 4 ? 0 : 2.5, sink: 2.4, seed,
       ground: (lx, lz) => natural(x + lx * cs + lz * sn, z - lx * sn + lz * cs) - y });
     grid.add(x, z, 6.5);
     if (SHADE.house) SHADE.house(x, z, 6);
