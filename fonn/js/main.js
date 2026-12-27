@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PARKS, SUMMIT } from './parks.js?v=16';
 import { Atmos } from './atmos.js?v=16';
 import { FLOOD, buildTerrain, height, natural, parkAt, profile, makeSnowMaterial, texturesReady, AREA, BOUNDS, centerX, normalAt, snowY } from './terrain.js?v=16';
-import { treesReady, backdropReady, cardsReady, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
+import { treesReady, backdropReady, cardsReady, cardsOK, cardMeshes, skylineReady, buildBackdrop, makeSky, makeLights, buildForest, buildVillage, buildParks, lightSky, makeSkyline, placeSkyline, buildFences, DragLift, TreeGrid, nameTag, nearTree, chaletGeometry, chaletMaterials, SUN_DIR, liftLineX } from './world.js?v=16';
 import { Skier, SKIER_OPTS, DEFAULT_LOOK, kitReady, lookReady } from './skier.js?v=16';
 import { buildTown, buildBar, Walker, BOUNDS as TOWN_BOUNDS, ROOM, BAR_DOOR_IN, STREET } from './town.js?v=16';
 import { Gates } from './gates.js?v=16';
@@ -144,24 +144,17 @@ function buildLodge() {
     tube.scale.y = 0.3;
     sc.add(tube);
   }
-  // pines
-  const nt = nearTree(0);
-  const n = 140, inst = new THREE.InstancedMesh(nt.geo, nt.mat, n);
-  inst.castShadow = true;
-  const r = rng(5), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
-  let k = 0;
-  for (let i = 0; i < 600 && k < n; i++) {
-    const x = (r() - 0.5) * 220, z = -6 - r() * 160;
-    if (Math.abs(x) < 6 && z > -20) continue;
+  // snowy spruces: a few big ones close behind the rider, then the forest up the hill
+  const r = rng(5), pines = [];
+  const pine = (x, z, h) => pines.push({ x, y: lh(x, z) - 0.06 * h, z, h, w: h * (0.52 + r() * 0.1) * (r() < 0.5 ? -1 : 1), v: Math.floor(r() * 4), tint: 0.92 + r() * 0.14 });
+  for (const [x, z, h] of [[-4.6, -4.5, 8.5], [-2.7, -8, 7.2], [2.6, -7, 7.8], [4.9, -5.5, 9], [-7.4, -8, 9.5], [7.6, -10, 8.6], [-5.4, -13, 8], [0.9, -15, 7], [5.6, -15, 9], [-1.6, -19, 8]]) pine(x, z, h);
+  for (let i = 0; i < 900 && pines.length < 260; i++) {
+    const x = (r() - 0.5) * 220, z = -16 - r() * 160;
+    if (Math.abs(x) < 4 && z > -30) continue;
     if (x > 0 && x < 22 && z > -56 && z < -30) continue;
-    if (Math.abs(x) < 14 && z > -18) continue;
-    const sc2 = 0.6 + r() * 0.9;
-    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, r() * 6);
-    m.compose(v.set(x, lh(x, z) - 0.3, z), q, s.set(sc2, sc2, sc2));
-    inst.setMatrixAt(k++, m);
+    pine(x, z, 5 + r() * 5);
   }
-  inst.count = k;
-  sc.add(inst);
+  if (cardsOK()) cardMeshes(sc, pines, quality);
   // the chalet, warm windows on
   const ch = new THREE.Mesh(chaletGeometry(9, 8, 6), chaletMaterials());
   ch.position.set(10, lh(10, -44) - 0.4, -44);
@@ -367,7 +360,7 @@ async function boot() {
 let tab = 'home';
 let preview = null; // look being tried on in the lodge
 function showMenu(t = tab) {
-  leaveTownMode();
+  leaveTownMode(); endFinish();
   state = 'menu'; leaveMap();
   $('townBack').hidden = !townReturn;
   paused = false;
@@ -810,7 +803,7 @@ let selPark = null;
 const SUMMIT_PARK = { id: 'summit', name: 'Toppurinn', sub: 'Summit free ride', level: 'Free ride', color: '#ffffff', blurb: 'The very top of Fannfell. Ski anywhere you like: trees, gullies, the open bowl, then drop into any park on the way down.' };
 function leaveMap() { renderer.toneMappingExposure = 0.9; if (mapRuns) mapRuns.visible = false; }
 function showParks() {
-  leaveTownMode(); townReturn = null;
+  leaveTownMode(); townReturn = null; endFinish();
   state = 'parks';
   input.enabled = false;
   closeModal();
@@ -941,7 +934,7 @@ function goRide(parkId) {
   const p = parkById(parkId);
   townReturn = null;
   fadeThen(() => {
-    leaveTownMode();
+    leaveTownMode(); endFinish();
     W.scene.fog.density = 0.0003;
     me.root.visible = true;
     me.setLook(career.look());
@@ -970,14 +963,15 @@ function respawn() {
   const p = parkById(rideParkId);
   bankCombo();
   run = null; gateRow = 0;
-  fadeThen(() => { spawnAt(p); placeChase(true); $('summary').hidden = true; $('liftui').hidden = true; });
+  fadeThen(() => { endFinish(); spawnAt(p); placeChase(true); $('liftui').hidden = true; });
 }
 
 function onLand(e) {
   const st = career.data.stats;
   st.airTime += e.air;
+  if (run && e.air > 0.45) { run.air += e.air; run.jumps++; if (!e.sketchy) run.clean++; }
   if (e.trick) {
-    addTrick(e.trick.name, e.trick.pts, e.trick.big);
+    addTrick(e.trick.name, e.trick.pts, e.trick.big, { grab: e.trick.grab, air: e.trick.pts - e.trick.grab });
     const deg = (e.trick.name.match(/(\d{3,4})/) || [0, 0])[1] | 0;
     const flips = /Double|Triple/.test(e.trick.name) ? 2 : /flip|Cork|Rodeo|Misty/.test(e.trick.name) ? 1 : 0;
     challengeEvent({ type: 'air', name: e.trick.name, deg, flips, front: /Front|Misty/.test(e.trick.name), grab: /Mute|Safety|Japan|Tail/.test(e.trick.name), park: currentParkId(), pts: e.trick.pts });
@@ -985,7 +979,7 @@ function onLand(e) {
 }
 function onGrind(res) {
   career.data.stats.railDist += res.dist;
-  addTrick(res.name, res.pts, false);
+  addTrick(res.name, res.pts, false, { rail: res.pts });
   challengeEvent({ type: 'grind', dist: res.dist });
 }
 // ---------------- yard sale: on a hard fall the skis come off and tumble down the hill on their own
@@ -1058,8 +1052,11 @@ function onLiftEnd(L) {
 }
 function currentParkId() { const pa = parkAt(rider.pos.x, rider.pos.z); return pa && pa.w > 0.5 ? pa.p.id : null; }
 
-function addTrick(name, pts, big) {
+/** what a combo's points came from, for the run summary */
+function share(parts) { const s = combo.parts || (combo.parts = {}); for (const k in parts) s[k] = (s[k] || 0) + parts[k]; }
+function addTrick(name, pts, big, parts) {
   if (!combo) combo = { names: [], pts: 0, n: 0, t: 0 };
+  share(parts);
   combo.names.push(name);
   combo.pts += pts;
   combo.n++;
@@ -1085,6 +1082,8 @@ function passGates(x0, z0) {
   // gates count toward the multiplier one step for every three, so tricks still pay best
   combo.gates = (combo.gates || 0) + 1;
   combo.pts += pts;
+  share({ gate: pts });
+  if (run) run.gates++;
   if (combo.n === 0 || combo.gates % 3 === 0) combo.n++;
   combo.t = Math.max(combo.t, 3.2);
   showTrick({ n: gateRow > 1 ? `Gate x${gateRow}` : 'Gate', p: '+' + fmtInt(pts), c: combo.n > 1 ? `Combo x${Math.min(8, combo.n)} · ${fmtInt(combo.pts)}` : '' });
@@ -1094,7 +1093,11 @@ function bankCombo() {
   if (!combo) return;
   const total = combo.pts * Math.min(8, combo.n);
   session.score += total;
-  if (run) run.score += total;
+  if (run) {
+    run.score += total;
+    for (const k in combo.parts) run.parts[k] += combo.parts[k] * Math.min(8, combo.n);
+    run.bestCombo = Math.max(run.bestCombo, Math.min(8, combo.n));
+  }
   career.data.stats.points += total;
   const coins = total / 20;
   session.coins += coins;
@@ -1127,10 +1130,11 @@ function trackRun(dt) {
   const pa = parkAt(rider.pos.x, rider.pos.z);
   const inCore = pa && Math.abs(pa.d) < pa.p.hw + 6 && pa.w > 0.3;
   if (!run && inCore && pa.s > 4 && pa.s < 60 && (rider.state === 'ground' || rider.state === 'air')) {
-    run = { park: pa.p, score: 0, tricks: [], t0: performance.now() };
-    $('summary').hidden = true;
+    run = { park: pa.p, score: 0, tricks: [], t: 0, top: 0, air: 0, jumps: 0, clean: 0, gates: 0, bestCombo: 1, parts: { air: 0, grab: 0, rail: 0, gate: 0 } };
+    endFinish();
   }
   if (!run) return;
+  run.t += dt; run.top = Math.max(run.top, rider.speed);
   if (inCore && pa.p === run.park) {
     runAway = 0;
     if (pa.s > run.park.L - 20) finishRun();
@@ -1147,25 +1151,94 @@ function finishRun() {
   career.save();
   challengeEvent({ type: 'run', score: r.score, park: p.id });
   const best = r.tricks.slice().sort((a, b) => b.pts - a.pts)[0];
-  const el = $('summary');
-  el.hidden = false;
-  el.innerHTML = `<div class="caps">${esc(p.name)} · run complete</div><div class="big">${fmtInt(r.score)}</div>
-    <div class="caps" style="color:${r.score > prevBest && r.score > 0 ? 'var(--mint)' : 'var(--dim)'}">${r.score > prevBest && r.score > 0 ? 'New best run!' : 'Best ' + fmtInt(Math.max(prevBest, r.score))}</div>
-    <div class="list">${r.tricks.length ? r.tricks.map(t => `<div><span>${esc(t.name)}</span><b>${fmtInt(t.pts)}</b></div>`).join('') : '<div><span>No tricks this run</span></div>'}</div>
-    ${best ? `<p style="margin:0 0 12px">Best trick: <b>${esc(best.name)}</b></p>` : ''}
-    <div class="btns"><button class="cta sm" id="smLift"><span>Ride the lift</span><span class="k">E</span></button><button class="cta sm" id="smSkip"><span>Skip the lift</span><span class="k">F</span></button><button class="btn" id="smParks">Choose a park</button></div>`;
-  $('smLift').onclick = () => rideLiftFromEnd(p, false);
-  $('smSkip').onclick = () => rideLiftFromEnd(p, true);
-  $('smParks').onclick = () => { $('summary').hidden = true; showParks(); };
   summaryPark = p;
+  // let the hockey stop play out, then cut to the finish screen
+  clearTimeout(finishT);
+  finishT = setTimeout(() => { if (summaryPark === p && state === 'ride') fadeThen(() => { if (summaryPark === p && state === 'ride') showFinish(r, best, prevBest); }); }, 1500);
+}
+
+// ---------------- the finish screen: the rider among the trees, skis in hand, and the run in numbers
+let finishT = 0, finish = false;
+const mmss = t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function showFinish(r, best, prevBest) {
+  const p = r.park, s = r.parts, pb = r.score > prevBest && r.score > 0;
+  finish = true; rider.frozen = true;
+  document.body.classList.add('finish');
+  L.sk.setLook(career.look());
+  L.sk.pose({ mode: 'lobby', crouch: 0.04 }); L.sk.update(1, true);
+  sound.quiet(); sound.music(true);
+  const row = (n, v, sub) => `<div class="r"><span>${n}${sub ? `<small>${sub}</small>` : ''}</span><b class="mk">+${fmtInt(v)}</b></div>`;
+  const stat = (n, v, u) => `<div><div class="caps">${n}</div><b class="mk">${v}</b>${u ? `<i>${u}</i>` : ''}</div>`;
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const el = $('summary');
+  el.innerHTML = `<div class="fin">
+    <div class="caps">${esc(p.name)} · ${esc(p.sub)}</div>
+    <h2 class="mk">Run complete</h2>
+    <div class="top">
+      <div class="tot"><div class="caps">Total score</div><div class="mk big" id="finTotal">0</div>
+        <div class="pb caps ${pb ? 'new' : ''}">${pb ? '<svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg>New personal best' : `Personal best ${fmtInt(Math.max(prevBest, r.score))}`}</div></div>
+      <div class="rows">
+        ${row('Tricks &amp; airtime', s.air, r.bestCombo > 1 ? `best combo x${r.bestCombo}` : '')}${row('Grabs', s.grab)}${row('Rails &amp; slides', s.rail)}${row('Gates', s.gate, r.gates ? n(r.gates, 'gate') + ' made' : '')}
+      </div>
+    </div>
+    <div class="nums">${stat('Run time', mmss(r.t))}${stat('Top speed', Math.round(r.top * 3.6), 'km/h')}${stat('Airtime', r.air.toFixed(1), 's')}${stat('Landed', r.jumps, r.jumps === 1 ? 'jump' : 'jumps')}</div>
+    <div class="bt"><span class="caps">Best trick</span><span class="nm">${best ? esc(best.name) : 'No tricks this run'}</span>${best ? `<b class="mk">+${fmtInt(best.pts)}</b>` : ''}</div>
+    <button class="again" id="smSkip"><svg viewBox="0 0 24 24"><path d="M3 7 L21 3 M12 5 V9 M6 9 H18 A2 2 0 0 1 20 11 V18 A2 2 0 0 1 18 20 H6 A2 2 0 0 1 4 18 V11 A2 2 0 0 1 6 9 Z M4 14 H20 M12 9 V14"/></svg><span class="mk">Ride again</span><span class="k">F</span><svg viewBox="0 0 24 24"><path d="M6 18 L18 6 M8 6 H18 V16"/></svg></button>
+    <div class="btns">
+      <button id="smLift"><svg viewBox="0 0 24 24"><path d="M4 20 L20 4 M12 12 V18 M8 18 H16"/></svg>Ride the lift <span class="k">E</span></button>
+      ${account.signedIn ? '' : '<button id="smSign"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21 C5 15 19 15 20 21"/></svg>Sign in to save</button>'}
+      <button id="smParks"><svg viewBox="0 0 24 24"><path d="M3 6 L9 4 L15 6 L21 4 V18 L15 20 L9 18 L3 20 Z M9 4 V18 M15 6 V20"/></svg>Change park</button>
+      <button id="smLobby"><svg viewBox="0 0 24 24"><path d="M2 20 L9 7 L13 13 L15.5 10 L22 20 Z"/></svg>Lobby</button>
+    </div>
+  </div>`;
+  el.hidden = false; el.scrollTop = 0;
+  $('smLift').onclick = () => { sound.click(); rideLiftFromEnd(p, false); };
+  $('smSkip').onclick = () => { sound.click(); rideLiftFromEnd(p, true); };
+  $('smParks').onclick = () => { sound.click(); showParks(); };
+  $('smLobby').onclick = () => { sound.click(); showMenu('home'); };
+  if ($('smSign')) $('smSign').onclick = () => { sound.click(); openSignIn(() => { if ($('smSign')) $('smSign').remove(); }); };
+  // the total counts up
+  const t0 = performance.now(), tick = () => {
+    const f = $('finTotal'); if (!f || !finish) return;
+    const k = Math.min(1, (performance.now() - t0) / 900);
+    f.textContent = fmtInt(r.score * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  tick();
+}
+/** back to the mountain, from wherever the finish screen was left */
+function endFinish() {
+  clearTimeout(finishT);
+  summaryPark = null;
+  $('summary').hidden = true;
+  if (!finish) return;
+  finish = false; rider.frozen = paused;
+  document.body.classList.remove('finish');
+  L.camera.clearViewOffset();
+  if (state === 'ride') sound.music(false);
+}
+function drawFinish(dt) {
+  L.t += dt;
+  lightSky(L.sun, LODGE_LIGHT);
+  renderer.toneMappingExposure = 0.9;
+  L.sk.pose({ mode: 'lobby', crouch: 0.04 + Math.sin(L.t * 1.3) * 0.015, head: Math.sin(L.t * 0.3) * 0.2 });
+  L.sk.update(dt);
+  L.sk.root.rotation.y = 0.12 + Math.sin(L.t * 0.2) * 0.05;
+  const wide = innerWidth > 820 && innerWidth > innerHeight;
+  L.camera.position.set(Math.sin(L.t * 0.07) * 0.12, 1.25, wide ? 3.6 : 5.2);
+  L.camera.lookAt(0, wide ? 1.12 : 0.7, 0);
+  // the numbers take the right half, so the rider stands in the left
+  if (wide) L.camera.setViewOffset(innerWidth, innerHeight, innerWidth * 0.25, 0, innerWidth, innerHeight); else L.camera.clearViewOffset();
+  L.snow.update(dt, L.camera.position);
+  renderer.render(L.scene, L.camera);
 }
 let summaryPark = null;
 function liftOf(p) { return lifts.find(l => l.park === p); }
 function rideLiftFromEnd(p, skip) {
-  $('summary').hidden = true;
   summaryPark = null;
   const L2 = liftOf(p);
   fadeThen(() => {
+    endFinish();
     if (skip) { spawnAt(p); challengeEvent({ type: 'lift' }); }
     else { rider.pos.set(L2.trackX, height(L2.trackX, L2.zBottom), L2.zBottom); startLift(L2); }
     placeChase(true);
@@ -1347,7 +1420,7 @@ function togglePause() {
   $('pRespawn').hidden = state === 'town';
   $('pTown').hidden = state === 'town';
   $('pResume').querySelector('span').textContent = state === 'town' ? 'Back to town' : 'Keep riding';
-  rider.frozen = paused;
+  rider.frozen = paused || finish;
   input.enabled = !paused;
   if (paused) sound.quiet();
 }
@@ -1402,6 +1475,7 @@ function enterTown(at = null) {
   fadeThen(() => {
     leaveTownMode();
     place = 'street';
+    endFinish();
     walker.spawn(p.x, height(p.x, p.z), p.z, p.heading ?? Math.PI / 2);
     me.root.visible = true;
     me.setLook(career.look());
@@ -1865,7 +1939,7 @@ function loop(now) {
     const t2 = performance.now();
     if (window.__cam) { const [a, d, h, ly = 0.9] = window.__cam, q = me.root.position; W.camera.position.set(q.x + Math.sin(a) * d, q.y + h, q.z + Math.cos(a) * d); W.camera.lookAt(q.x, q.y + ly, q.z); } // screenshot tests
     if (window.__camAbs) { const c = window.__camAbs; W.camera.position.set(c[0], c[1], c[2]); W.camera.lookAt(c[3], c[4], c[5]); }
-    renderer.render(W.scene, W.camera);
+    if (finish) drawFinish(dt); else renderer.render(W.scene, W.camera);
     const t3 = performance.now();
     PROF.n++; PROF.ride += t1 - t0; PROF.misc += t2 - t1; PROF.render += t3 - t2;
   }

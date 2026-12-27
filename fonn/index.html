@@ -318,16 +318,43 @@ body.inchess #touch, body.inchess #hud, body.inchess #prompt { display: none !im
 .roster div { display: flex; gap: 8px; align-items: center; background: rgba(21,24,33,0.7); border-radius: 7px; padding: 4px 10px; }
 .roster i { width: 10px; height: 10px; border-radius: 50%; }
 .roster b { margin-left: auto; padding-left: 14px; }
-.summary { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, 92vw); padding: 24px; pointer-events: auto; text-align: center; }
-.summary .mk { font-size: 50px; }
-.summary .big { font-family: var(--display); font-size: 64px; color: var(--gold); margin: 4px 0; }
-.summary .list { text-align: left; max-height: 160px; overflow-y: auto; margin: 10px 0 16px; font-size: 14px; color: #dfe3ea; }
-.summary .list div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 4px 0; }
-.summary .btns { display: grid; gap: 8px; }
-.fade { position: fixed; inset: 0; background: #0d0f14; z-index: 40; opacity: 0; pointer-events: none; transition: opacity .35s; }
-.fade.on { opacity: 1; }
-
-/* touch */
+/* finish screen */
+.summary { position: fixed; inset: 0; overflow-y: auto; pointer-events: auto; color: #f4f3ee; background: linear-gradient(90deg, rgba(16,21,31,0) 40%, rgba(16,21,31,.82) 56%, rgba(16,21,31,.95) 74%); }
+.fin { min-height: 100%; width: min(50vw, 860px); margin-left: auto; padding: calc(84px + var(--st)) calc(clamp(20px, 3.6vw, 70px) + var(--sr)) calc(28px + var(--sb)) 0; display: flex; flex-direction: column; justify-content: center; gap: clamp(10px, 1.9vh, 22px); }
+.fin h2 { margin: -6px 0 0; font-size: clamp(34px, 4.4vw, 74px); transform: skewX(-6deg); transform-origin: left; }
+.fin .caps { color: #a9b3c2; font-size: 12px; }
+.fin .top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 0 clamp(18px, 3vw, 56px); align-items: center; padding-bottom: clamp(10px, 1.8vh, 20px); border-bottom: 1px solid rgba(255,255,255,.18); }
+.fin .big { font-size: clamp(48px, 6.4vw, 112px); margin: 8px 0 12px; transform: skewX(-6deg); transform-origin: left; font-variant-numeric: tabular-nums; }
+.fin .pb { display: flex; align-items: center; gap: 8px; }
+.fin .pb.new { color: #fff; }
+.fin svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.fin .r { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: clamp(42px, 6.4vh, 64px); border-bottom: 1px solid rgba(255,255,255,.12); font-size: 16px; }
+.fin .r:last-child { border-bottom: 3px solid #f4f3ee; }
+.fin .r small { display: block; color: #a9b3c2; font-size: 12.5px; }
+.fin .r b { font-size: clamp(22px, 2.3vw, 36px); }
+.fin .nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.fin .nums b { font-size: clamp(22px, 2.2vw, 34px); display: inline-block; margin-top: 8px; }
+.fin .nums i { font-style: normal; color: #c9d0db; font-size: 12px; margin-left: 6px; text-transform: uppercase; }
+.fin .bt { display: flex; align-items: center; gap: 14px; }
+.fin .bt .nm { flex: 1; min-width: 0; text-transform: uppercase; font-size: 15px; }
+.fin .bt b { font-size: clamp(22px, 2.2vw, 34px); color: #efc3a0; }
+.fin .again { display: flex; align-items: center; gap: 16px; width: min(100%, 460px); min-height: 60px; padding: 8px 22px; background: #f7f5ef; color: #152030; border-radius: 4px; text-align: left; transition: transform .1s, filter .1s; }
+.fin .again:hover { filter: brightness(1.05); transform: translateY(-1px); }
+.fin .again .mk { flex: 1; font-size: 24px; }
+.fin .again svg { width: 28px; height: 28px; }
+.fin .k { font: 700 11px var(--body); letter-spacing: .1em; border: 1.5px solid currentColor; border-radius: 6px; padding: 2px 7px; opacity: .75; }
+.fin .btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.fin .btns button { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 16px; border: 1px solid rgba(255,255,255,.28); border-radius: 4px; font: 400 17px var(--display); text-transform: uppercase; }
+.fin .btns button:hover { background: rgba(255,255,255,.1); }
+body.touch .fin .k { display: none; }
+body.finish #hud > :not(.summary):not(#hudMenu), body.finish #touch { display: none !important; }
+body.finish #hudMenu { z-index: 2; top: calc(20px + var(--st)); }
+@media (max-width: 820px), (max-aspect-ratio: 1/1) {
+  .summary { background: linear-gradient(180deg, rgba(16,21,31,0) 18vh, rgba(16,21,31,.86) 44vh, rgba(16,21,31,.97) 60vh); }
+  .fin { width: auto; margin: 0; padding: 40vh calc(18px + var(--sr)) calc(22px + var(--sb)) calc(18px + var(--sl)); justify-content: flex-end; }
+}
+@media (max-width: 560px) { .fin .top { grid-template-columns: 1fr; gap: 10px; } .fin .nums { grid-template-columns: repeat(2, 1fr); } }
+@media (max-height: 640px) and (min-aspect-ratio: 1/1) { .fin { padding-top: calc(14px + var(--st)); gap: 7px; width: 56vw; } .fin h2 { font-size: 28px; } .fin .big { font-size: 44px; margin: 4px 0 6px; } .fin .r { min-height: 32px; font-size: 14px; } .fin .r small { display: none; } .fin .again { min-height: 46px; } .fin .nums b { margin-top: 2px; font-size: 20px; } .fin .btns button { min-height: 40px; font-size: 14px; } }
 #touch { position: fixed; inset: 0; z-index: 15; pointer-events: none; display: none; }
 body.touch.riding #touch { display: block; }
 #touch > * { pointer-events: auto; position: absolute; }
@@ -535,7 +562,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
     <div class="time" id="liftTime">0:00</div>
     <button class="cta" id="skipLift"><span>Skip ride</span><span style="display:flex;gap:14px;align-items:center"><span class="k">F</span><span class="arr">↗</span></span></button>
   </div>
-  <div class="summary panel" id="summary" hidden></div>
+  <div class="summary" id="summary" hidden></div>
 </div>
 
 <div id="touch">

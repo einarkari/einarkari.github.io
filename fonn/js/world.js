@@ -357,7 +357,8 @@ const CARD_H = 10.6;  // metres, for a tree of scale 1
 const CARDS = { tex: null };
 export const cardsReady = new THREE.TextureLoader().loadAsync('tex/treecards.webp?v=16').then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; CARDS.tex = t; }).catch(e => console.warn('treecards', e));
 
-function cardMeshes(scene, list, quality) {
+export const cardsOK = () => !!CARDS.tex;
+export function cardMeshes(scene, list, quality) {
   const g = new THREE.InstancedBufferGeometry();
   const q = new THREE.PlaneGeometry(1, 1); q.translate(0, 0.5, 0);
   g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('normal', q.attributes.normal); g.setAttribute('uv', q.attributes.uv);
