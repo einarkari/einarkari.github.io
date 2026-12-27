@@ -657,7 +657,7 @@ export class ChessTown {
     const t = this.time;
     // tilted down at the board, a slow breathing sway and a jolt when a piece is put down
     const T = this.T;
-    const dir = new THREE.Vector3(T.x + 0.26, T.y + BOARD_Y + 0.14, T.z - 0.03).sub(cam).normalize().lerp(fwd.clone().addScaledVector(up, -0.5).normalize(), 0.15).normalize();
+    const dir = new THREE.Vector3(T.x + 0.15, T.y + BOARD_Y + 0.09, T.z - 0.03).sub(cam).normalize().lerp(fwd.clone().addScaledVector(up, -0.5).normalize(), 0.15).normalize();
     dir.x += Math.sin(t * 1.3) * 0.006 + (Math.random() - 0.5) * this.jolt * 0.012;
     dir.y += Math.sin(t * 1.7) * 0.005 + (Math.random() - 0.5) * this.jolt * 0.012;
     this.camera.position.copy(cam);
