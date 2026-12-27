@@ -1,8 +1,8 @@
 // Giant-slalom gates on the open stretches of every run: pairs of flag panels, red and blue by turns, set left and right
 // of the fall line so the good line is a string of wide carved turns. Three draw calls for the whole mountain.
 import * as THREE from 'three';
-import { PARKS } from './parks.js?v=17';
-import { height, centerX } from './terrain.js?v=17';
+import { PARKS } from './parks.js?v=18';
+import { height, centerX } from './terrain.js?v=18';
 
 const HALF = 5.2;   // half the opening
 const PW = 1.5;     // a panel's width between its two poles

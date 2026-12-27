@@ -3,10 +3,10 @@
 // blending over half a minute: clear, cloudy or snowing. At night the runs are floodlit, and on clear
 // nights the northern lights roll over the sky.
 import * as THREE from 'three';
-import { clamp, lerp, smooth } from './util.js?v=17';
-import { Clouds } from './clouds.js?v=17';
-import { lightSky } from './skyline.js?v=17';
-import { SHADE } from './terrain.js?v=17';
+import { clamp, lerp, smooth } from './util.js?v=18';
+import { Clouds } from './clouds.js?v=18';
+import { lightSky } from './skyline.js?v=18';
+import { SHADE } from './terrain.js?v=18';
 
 const DAY = 1200, WX = 240, BLEND = 30;
 export const WEATHER = {

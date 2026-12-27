@@ -1,5 +1,5 @@
 // Sound effects are made live with Web Audio: wind, carving snow, rails, landings and the lift. The music is a playlist (music.js).
-import { Playlist } from './music.js?v=17';
+import { Playlist } from './music.js?v=18';
 
 const MUSIC_MENU = 0.5, MUSIC_RIDE = 0.28; // quieter on the hill, so the snow and wind stay in front
 

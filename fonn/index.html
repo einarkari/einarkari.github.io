@@ -311,6 +311,8 @@ body.inchess #touch, body.inchess #hud, body.inchess #prompt { display: none !im
 #hud .score .mk { font-size: 44px; text-shadow: 0 3px 0 rgba(0,0,0,0.3); }
 #hud .score .caps { color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
 #hud .menu { pointer-events: auto; position: absolute; right: calc(20px + var(--sr)); top: calc(92px + var(--st)); }
+.ghost { position: absolute; left: 50%; top: calc(16px + var(--st)); transform: translateX(-50%); padding: 7px 16px; border-radius: 999px; background: rgba(18,40,66,0.55); border: 1px solid rgba(140,205,255,0.5); color: #cfeaff; font: 700 14px var(--body); white-space: nowrap; pointer-events: none; }
+@media (max-width: 640px) { .ghost { top: 32%; padding: 5px 12px; font-size: 13px; } }
 .trick { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; pointer-events: none; }
 .trick .n { display: flex; align-items: center; justify-content: center; gap: 14px; font-family: var(--body); font-weight: 500; font-size: clamp(18px, 2.4vw, 26px); letter-spacing: 0.01em; text-shadow: 0 1px 8px rgba(0,0,0,0.45); white-space: nowrap; }
 .trick .n::before, .trick .n::after { content: ""; width: clamp(28px, 4vw, 48px); height: 1.5px; background: rgba(255,255,255,0.85); box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
@@ -593,6 +595,7 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   <div class="score"><div class="caps">Session</div><div class="mk" id="hudScore">0</div><div class="caps" id="hudCoins"></div></div>
   <button class="btn menu" id="hudMenu"><span class="key">ESC</span> Menu</button>
   <div class="trick" id="trick"></div>
+  <div class="ghost" id="ghost" hidden></div>
   <div class="feed" id="feed"></div>
   <div id="bigmap" hidden><div class="frame"><canvas id="bigmapC"></canvas><div class="hint">Trail map · M to close</div><button class="btn close" id="bigmapX">Close</button></div></div>
   <div class="mini"><canvas id="minimap" width="420" height="420" title="Map (M)"></canvas><div class="alt"><div class="mk" id="hudAlt">0 m</div><div class="caps" id="hudSpeed">0 km/h</div></div></div>
@@ -661,6 +664,6 @@ select { font: inherit; color: var(--ink); background: #232733; border: 1px soli
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
-<script type="module" src="js/main.js?v=17"></script>
+<script type="module" src="js/main.js?v=18"></script>
 </body>
 </html>
